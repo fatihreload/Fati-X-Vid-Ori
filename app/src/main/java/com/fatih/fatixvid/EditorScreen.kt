@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -161,7 +162,6 @@ fun EditorScreen() {
         val c = st.project.clips.getOrNull(idx) ?: return
         player.playbackParameters = PlaybackParameters(c.speed)
         player.volume = c.volume.coerceIn(0f, 1f)
-        player.setVideoEffects(Exporter.clipVisualEffects(c))
     }
 
     fun pausePlayback() {
@@ -388,8 +388,8 @@ fun EditorScreen() {
         for (u in sourceKey) {
             val k = u.toString()
             if (thumbs[k] == null) {
-                val dur = st.project.clips.firstOrNull { it.uri == u }?.sourceMs ?: continue
-                thumbs[k] = MediaUtils.loadThumbs(context, u, dur)
+                val ref = st.project.clips.firstOrNull { it.uri == u } ?: continue
+                MediaUtils.loadThumbs(context, u, ref.sourceMs, ref.width, ref.height) { list -> thumbs[k] = list }
             }
         }
     }
@@ -509,8 +509,21 @@ fun EditorScreen() {
                                 }
                             }
                     ) {
+                        val pvClip = project.clips.getOrNull(curIndex)
+                        val pvRot = pvClip?.rotation ?: 0
+                        val pvFlip = pvClip?.flipH ?: false
+                        val pvSwap = pvRot == 90 || pvRot == 270
                         AndroidView(
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .requiredSize(
+                                    if (pvSwap) maxHeight else maxWidth,
+                                    if (pvSwap) maxWidth else maxHeight,
+                                )
+                                .graphicsLayer {
+                                    rotationZ = pvRot.toFloat()
+                                    scaleX = if (pvFlip) -1f else 1f
+                                },
                             factory = { ctx ->
                                 (LayoutInflater.from(ctx).inflate(R.layout.player_texture, null) as PlayerView).apply {
                                     this.player = player
@@ -520,10 +533,11 @@ fun EditorScreen() {
                             update = {
                                 it.resizeMode = if (original) AspectRatioFrameLayout.RESIZE_MODE_FIT
                                 else AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                                applyPreviewFilter(it, pvClip)
                             },
                         )
                         project.overlays.filter { it.kind == OverlayKind.VIDEO }.forEach { ov ->
-                            key(ov.id) { OverlayVideoView(ov, st, maxWidth, maxHeight) }
+                            key(ov.id) { OverlayVideoView(ov, st, isPlaying, maxWidth, maxHeight) }
                         }
                         Canvas(Modifier.fillMaxSize()) {
                             val w = size.width.toInt()
@@ -954,62 +968,58 @@ private fun LabeledSlider(
     }
 }
 
-/** Pratinjau overlay video: menampilkan frame video pada posisi kepala putar (tanpa pemutar kedua agar stabil). */
+/** Pratinjau overlay video: pemutar kecil tanpa suara yang disinkronkan dengan kepala putar. */
 @Composable
-private fun OverlayVideoView(o: Overlay, st: EditorState, frameW: Dp, frameH: Dp) {
+private fun OverlayVideoView(o: Overlay, st: EditorState, isPlaying: Boolean, frameW: Dp, frameH: Dp) {
     val context = LocalContext.current
-    val density = LocalDensity.current
     val uri = o.imageUri
-    var frame by remember(o.id) { mutableStateOf<ImageBitmap?>(null) }
+    val player = remember(o.id) {
+        ExoPlayer.Builder(context).build().apply {
+            volume = 0f
+            repeatMode = Player.REPEAT_MODE_ALL
+            if (uri != null) {
+                setMediaItem(MediaItem.fromUri(uri))
+                prepare()
+            }
+            playWhenReady = false
+        }
+    }
+    DisposableEffect(o.id) { onDispose { player.release() } }
     var visible by remember(o.id) { mutableStateOf(false) }
     val src = o.sourceMs.coerceAtLeast(1L)
-    val wDp = frameW * o.size
-    val hDp = wDp / o.aspect.coerceAtLeast(0.01f)
-    val wPx = with(density) { wDp.toPx() }.toInt().coerceIn(16, 640)
-    val hPx = (wPx / o.aspect.coerceAtLeast(0.01f)).toInt().coerceIn(16, 1280)
 
-    LaunchedEffect(o.id, o.startMs, o.durationMs, wPx, hPx) {
-        if (uri == null) return@LaunchedEffect
-        val retriever = MediaMetadataRetriever()
-        try {
-            withContext(Dispatchers.IO) { retriever.setDataSource(context, uri) }
-            snapshotFlow { st.timeMs }.collectLatest { t ->
-                val active = t >= o.startMs && t < o.startMs + o.durationMs
-                visible = active
-                if (active) {
-                    val pos = (t - o.startMs).coerceAtLeast(0L) % src
-                    val bmp = withContext(Dispatchers.IO) {
-                        try {
-                            retriever.getScaledFrameAtTime(pos * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, wPx, hPx)
-                        } catch (e: Exception) {
-                            null
-                        }
-                    }
-                    if (bmp != null) frame = bmp.asImageBitmap()
+    LaunchedEffect(o.id, o.startMs, o.durationMs, isPlaying) {
+        snapshotFlow { st.timeMs }.collect { t ->
+            val active = t >= o.startMs && t < o.startMs + o.durationMs
+            visible = active
+            val pos = (t - o.startMs).coerceAtLeast(0L) % src
+            if (!active) {
+                if (player.playWhenReady) player.pause()
+            } else if (isPlaying) {
+                if (!player.playWhenReady) {
+                    player.seekTo(pos)
+                    player.play()
                 }
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            // abaikan: pratinjau saja
-        } finally {
-            try {
-                retriever.release()
-            } catch (e: Exception) {
-                // abaikan
+            } else {
+                if (player.playWhenReady) player.pause()
+                player.seekTo(pos)
             }
         }
     }
 
-    val f = frame
-    if (f != null && visible) {
-        Image(
-            bitmap = f,
-            contentDescription = null,
-            contentScale = ContentScale.FillBounds,
-            modifier = Modifier
-                .offset(x = frameW * (1f + o.x) / 2f - wDp / 2f, y = frameH * (1f + o.y) / 2f - hDp / 2f)
-                .size(wDp, hDp),
-        )
-    }
+    val wDp = frameW * o.size
+    val hDp = wDp / o.aspect.coerceAtLeast(0.01f)
+    AndroidView(
+        modifier = Modifier
+            .offset(x = frameW * (1f + o.x) / 2f - wDp / 2f, y = frameH * (1f + o.y) / 2f - hDp / 2f)
+            .requiredSize(wDp, hDp)
+            .graphicsLayer { alpha = if (visible) 1f else 0f },
+        factory = { ctx ->
+            (LayoutInflater.from(ctx).inflate(R.layout.player_texture, null) as PlayerView).apply {
+                this.player = player
+                useController = false
+                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+            }
+        },
+    )
 }

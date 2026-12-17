@@ -36,35 +36,55 @@ object MediaUtils {
         }
     }
 
-    suspend fun loadThumbs(context: Context, uri: Uri, durationMs: Long): List<ImageBitmap> =
-        withContext(Dispatchers.IO) {
-            val r = MediaMetadataRetriever()
-            val out = mutableListOf<ImageBitmap>()
-            try {
-                r.setDataSource(context, uri)
-                val count = (durationMs / 1000).toInt().coerceIn(1, 120)
+    /**
+     * Memuat thumbnail secara bertahap (kasar dulu, lalu makin rapat) dan melaporkan setiap tahap
+     * lewat onUpdate, sehingga timeline cepat terisi.
+     */
+    suspend fun loadThumbs(
+        context: Context,
+        uri: Uri,
+        durationMs: Long,
+        width: Int,
+        height: Int,
+        onUpdate: (List<ImageBitmap>) -> Unit,
+    ) = withContext(Dispatchers.IO) {
+        val r = MediaMetadataRetriever()
+        try {
+            r.setDataSource(context, uri)
+            val total = (durationMs / 1000).toInt().coerceIn(1, 120)
+            val stages = listOf(minOf(8, total), minOf(30, total), total).distinct()
+            val tw = 160
+            val th = (tw * height.toFloat() / width.coerceAtLeast(1)).toInt().coerceIn(32, 480)
+            for (count in stages) {
+                val out = mutableListOf<ImageBitmap>()
                 val step = durationMs / count
                 for (i in 0 until count) {
                     ensureActive()
-                    val bmp = r.getFrameAtTime(
-                        (i * step + step / 2) * 1000L,
-                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                    )
+                    val timeUs = (i * step + step / 2) * 1000L
+                    var bmp: Bitmap? = try {
+                        r.getScaledFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, tw, th)
+                    } catch (e: Exception) {
+                        null
+                    }
+                    if (bmp == null) {
+                        bmp = r.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    }
                     if (bmp != null) {
                         out += squareThumb(bmp).asImageBitmap()
                     } else if (out.isNotEmpty()) {
                         out += out.last()
                     }
                 }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // abaikan: thumbnail hanya hiasan
-            } finally {
-                r.release()
+                if (out.isNotEmpty()) withContext(Dispatchers.Main) { onUpdate(out) }
             }
-            out
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // abaikan: thumbnail hanya hiasan
+        } finally {
+            r.release()
         }
+    }
 
     private fun squareThumb(b: Bitmap): Bitmap {
         val s = minOf(b.width, b.height)
