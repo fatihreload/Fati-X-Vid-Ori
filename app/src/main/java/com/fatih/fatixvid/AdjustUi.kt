@@ -54,7 +54,7 @@ private val PANEL_BG = Color(0xFF262626)
 private val RING = Color(0xFF3A3A3A)
 
 /**
- * Panel Efek > Sesuaikan (gaya CapCut): tab "Pintar" / "Sesuaikan", deretan tombol bulat beribu ikon,
+ * Panel menu utama Sesuaikan (gaya CapCut): tab "Pintar" / "Sesuaikan", deretan tombol bulat beribu ikon,
  * satu slider untuk alat terpilih, dan tombol atur ulang. Menggantikan timeline selama dibuka,
  * sehingga tinggi pratinjau tidak berubah.
  */

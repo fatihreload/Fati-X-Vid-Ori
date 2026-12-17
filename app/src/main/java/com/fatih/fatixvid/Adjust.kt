@@ -14,7 +14,7 @@ import androidx.media3.effect.GlEffect
 import androidx.media3.effect.GlShaderProgram
 import kotlin.math.sqrt
 
-/** Daftar alat di menu Efek > Sesuaikan (urutan tampil). */
+/** Daftar alat di menu Sesuaikan (urutan tampil). */
 enum class Adj(val label: String) {
     BRIGHTNESS("Kecerahan"),
     CONTRAST("Kontras"),

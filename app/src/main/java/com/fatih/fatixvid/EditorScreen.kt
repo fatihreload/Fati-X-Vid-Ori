@@ -119,7 +119,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
-enum class ToolMenu { ROOT, EDIT, AUDIO, TEXT, OVERLAY, EFFECT, FILTER, RATIO }
+enum class ToolMenu { ROOT, EDIT, AUDIO, TEXT, OVERLAY, ADJUST, FILTER, RATIO }
 enum class ToolPanel { SPEED, VOLUME, MUSICVOL, TEXTSTYLE, IMGSIZE, DURATION, TRANSFORM }
 
 // Tinggi slot panel dibuat tetap supaya pratinjau tidak mengecil/menutup saat panel dibuka-tutup.
@@ -648,21 +648,13 @@ fun EditorScreen() {
                             notify("Posisi terlalu dekat dengan tepi klip")
                         }
                     }
-                    GlyphButton(
-                        "🗑",
-                        enabled = st.selectedOverlayId != null || st.selectedClipId != null,
-                    ) {
-                        val oid = st.selectedOverlayId
-                        val cid = st.selectedClipId
-                        if (oid != null) st.deleteOverlay(oid) else if (cid != null) st.deleteClip(cid)
-                    }
                     GlyphButton("↶", enabled = st.canUndo) { pausePlayback(); st.undo() }
                     GlyphButton("↷", enabled = st.canRedo) { pausePlayback(); st.redo() }
                 }
             }
 
-            if (!fullscreen && menu == ToolMenu.EFFECT) {
-                // Menu Efek > Sesuaikan: menggantikan timeline + toolbar (tinggi sama) agar pratinjau tidak berubah
+            if (!fullscreen && menu == ToolMenu.ADJUST) {
+                // Menu Sesuaikan: menggantikan timeline + toolbar (tinggi sama) agar pratinjau tidak berubah
                 AdjustPanel(clip = clipTarget, st = st, onClose = { menu = ToolMenu.ROOT; panel = null })
             } else if (!fullscreen) {
                 Timeline(
@@ -683,7 +675,7 @@ fun EditorScreen() {
 
                 // ----- Panel & toolbar -----
                 // Slot tetap: tinggi tidak berubah saat panel dibuka/ditutup, jadi pratinjau stabil.
-                val slotOpen = panel != null || menu == ToolMenu.FILTER || menu == ToolMenu.EFFECT || menu == ToolMenu.RATIO
+                val slotOpen = panel != null || menu == ToolMenu.FILTER || menu == ToolMenu.ADJUST || menu == ToolMenu.RATIO
                 if (slotOpen) Box(
                     Modifier
                         .fillMaxWidth()
@@ -806,9 +798,17 @@ fun EditorScreen() {
                             when (menu) {
                                 ToolMenu.ROOT -> {
                                     ToolItem("✂", "Edit") { menu = ToolMenu.EDIT }
+                                    ToolItem(
+                                        "🗑", "Hapus",
+                                        enabled = st.selectedOverlayId != null || st.selectedClipId != null,
+                                    ) {
+                                        val oid = st.selectedOverlayId
+                                        val cid = st.selectedClipId
+                                        if (oid != null) st.deleteOverlay(oid) else if (cid != null) st.deleteClip(cid)
+                                    }
                                     ToolItem("♪", "Audio") { menu = ToolMenu.AUDIO }
                                     ToolItem("T", "Teks") { menu = ToolMenu.TEXT }
-                                    ToolItem("✦", "Efek") { menu = ToolMenu.EFFECT }
+                                    ToolItem("☼", "Sesuaikan") { menu = ToolMenu.ADJUST }
                                     ToolItem("▣", "Overlay") { menu = ToolMenu.OVERLAY }
                                     ToolItem("◐", "Filter") { menu = ToolMenu.FILTER }
                                     ToolItem("▭", "Rasio") { menu = ToolMenu.RATIO }
