@@ -457,6 +457,37 @@ private fun OverlayBar(o: Overlay, color: Color, st: EditorState) {
             },
         contentAlignment = Alignment.CenterStart,
     ) {
+        if (selected) {
+            val isVideo = o.kind == OverlayKind.VIDEO
+            TrimHandle(
+                align = Alignment.CenterStart,
+                onDrag = { dx ->
+                    val want = (dx / pxPerMs).toLong()
+                    st.updateOverlay(o.id, live = true) { cur ->
+                        val minBack = if (isVideo) minOf(cur.startMs, cur.srcStartMs) else cur.startMs
+                        val d = want.coerceIn(-minBack, (cur.durationMs - 300L).coerceAtLeast(0L))
+                        cur.copy(
+                            startMs = cur.startMs + d,
+                            durationMs = cur.durationMs - d,
+                            srcStartMs = if (isVideo) cur.srcStartMs + d else cur.srcStartMs,
+                        )
+                    }
+                },
+                onEnd = { st.endLive() },
+            )
+            TrimHandle(
+                align = Alignment.CenterEnd,
+                onDrag = { dx ->
+                    val want = (dx / pxPerMs).toLong()
+                    st.updateOverlay(o.id, live = true) { cur ->
+                        val room = st.project.totalMs - cur.startMs
+                        val maxDur = if (cur.kind == OverlayKind.VIDEO) minOf(cur.sourceMs - cur.srcStartMs, room) else room
+                        cur.copy(durationMs = (cur.durationMs + want).coerceIn(300L, maxOf(300L, maxDur)))
+                    }
+                },
+                onEnd = { st.endLive() },
+            )
+        }
         Text(
             when (o.kind) {
                 OverlayKind.TEXT -> "T  ${o.text}"

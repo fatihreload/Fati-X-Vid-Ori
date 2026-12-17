@@ -137,6 +137,22 @@ class EditorState {
         edit { it.copy(overlays = it.overlays.filter { o -> o.id != id }) }
     }
 
+    fun splitOverlayAtPlayhead(): Boolean {
+        val o = project.overlays.firstOrNull { it.id == selectedOverlayId } ?: return false
+        val t = timeMs
+        if (t < o.startMs + 300L || t > o.startMs + o.durationMs - 300L) return false
+        val a = o.copy(durationMs = t - o.startMs)
+        val b = o.copy(
+            id = newId(),
+            startMs = t,
+            durationMs = o.startMs + o.durationMs - t,
+            srcStartMs = o.srcStartMs + (t - o.startMs),
+        )
+        edit { p -> p.copy(overlays = p.overlays.flatMap { x -> if (x.id == o.id) listOf(a, b) else listOf(x) }) }
+        selectedOverlayId = b.id
+        return true
+    }
+
     fun duplicateOverlay(id: Long) {
         val o = project.overlays.firstOrNull { it.id == id } ?: return
         val maxStart = (project.totalMs - o.durationMs).coerceAtLeast(0L)

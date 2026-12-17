@@ -116,7 +116,7 @@ private class TimelineOverlay(
 
     private fun videoTime(o: Overlay, t: Long): Long {
         val src = o.sourceMs.coerceAtLeast(1L)
-        return (((t - o.startMs).coerceAtLeast(0L) / 50L) * 50L) % src
+        return ((((t - o.startMs).coerceAtLeast(0L) / 50L) * 50L) + o.srcStartMs) % src
     }
 
     private fun frameFor(o: Overlay, t: Long): Bitmap? {

@@ -62,6 +62,7 @@ data class Overlay(
     val y: Float = 0f,
     val bold: Boolean = true,
     val sourceMs: Long = 0L,      // durasi sumber (untuk overlay video)
+    val srcStartMs: Long = 0L,    // titik awal pemutaran di dalam video sumber (untuk overlay video)
     val aspect: Float = 1f,       // rasio lebar/tinggi (untuk overlay video)
 )
 

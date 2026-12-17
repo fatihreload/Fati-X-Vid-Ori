@@ -127,8 +127,8 @@ fun EditorScreen() {
     val scroll = rememberScrollState()
     val pxPerMs = with(density) { DP_PER_MS.dp.toPx() }
 
-    val player = remember { ExoPlayer.Builder(context).build() }
-    val musicPlayer = remember { ExoPlayer.Builder(context).build() }
+    val player = remember { ExoPlayer.Builder(context).setLoadControl(smallLoadControl()).build() }
+    val musicPlayer = remember { ExoPlayer.Builder(context).setLoadControl(smallLoadControl()).build() }
     var isPlaying by remember { mutableStateOf(false) }
     var curIndex by remember { mutableIntStateOf(0) }
     var menu by remember { mutableStateOf(ToolMenu.ROOT) }
@@ -538,7 +538,7 @@ fun EditorScreen() {
                             },
                         )
                         project.overlays.filter { it.kind == OverlayKind.VIDEO }.forEach { ov ->
-                            key(ov.id) { OverlayVideoView(ov, st, maxWidth, maxHeight) }
+                            key(ov.id) { OverlayVideoView(ov, st, isPlaying, maxWidth, maxHeight) }
                         }
                         Canvas(Modifier.fillMaxSize()) {
                             val w = size.width.toInt()
@@ -775,6 +775,9 @@ fun EditorScreen() {
                                     ToolItem("‹", "Kembali") { menu = ToolMenu.ROOT; panel = null }
                                     ToolItem("T", "Tambah teks") { addText() }
                                     ToolItem("✕", "Hapus", isText) { selOv?.let { st.deleteOverlay(it.id) } }
+                                    ToolItem("✂", "Bagi", isText) {
+                                        if (!st.splitOverlayAtPlayhead()) notify("Letakkan kepala putar di dalam teks")
+                                    }
                                     ToolItem("✎", "Ubah", isText) { selOv?.let { textDialog = TextDialog(it.id, it.text) } }
                                     ToolItem("Aa", "Gaya", isText, panel == ToolPanel.TEXTSTYLE) { panel = ToolPanel.TEXTSTYLE }
                                     ToolItem("⏱", "Durasi", isText, panel == ToolPanel.DURATION) { panel = ToolPanel.DURATION }
@@ -785,6 +788,9 @@ fun EditorScreen() {
                                     ToolItem("‹", "Kembali") { menu = ToolMenu.ROOT; panel = null }
                                     ToolItem("▣", "Tambah overlay") { pickOverlay() }
                                     ToolItem("✕", "Hapus", isImg) { selOv?.let { st.deleteOverlay(it.id) } }
+                                    ToolItem("✂", "Bagi", isImg) {
+                                        if (!st.splitOverlayAtPlayhead()) notify("Letakkan kepala putar di dalam overlay")
+                                    }
                                     ToolItem("⤡", "Ukuran", isImg, panel == ToolPanel.IMGSIZE) { panel = ToolPanel.IMGSIZE }
                                     ToolItem("⏱", "Durasi", isImg, panel == ToolPanel.DURATION) { panel = ToolPanel.DURATION }
                                     ToolItem("❐", "Duplikat", isImg) { selOv?.let { st.duplicateOverlay(it.id) } }
@@ -978,93 +984,72 @@ private fun LabeledSlider(
 }
 
 /**
- * Pratinjau overlay video tanpa pemutar/decoder kedua (hemat memori): frame kecil diambil di latar
- * belakang (kasar dulu, lalu dirapatkan sampai ~12 fps) dan ditampilkan mengikuti kepala putar.
- * Hasil ekspor tetap memakai video penuh dengan gerakan normal.
+ * Pratinjau overlay video memakai pemutar kecil tanpa suara. Pemutar hanya dibuat saat overlay
+ * aktif di posisi kepala putar dan dilepas begitu selesai, dengan buffer kecil agar hemat memori.
  */
 @Composable
-private fun OverlayVideoView(o: Overlay, st: EditorState, frameW: Dp, frameH: Dp) {
+private fun OverlayVideoView(o: Overlay, st: EditorState, isPlaying: Boolean, frameW: Dp, frameH: Dp) {
     val context = LocalContext.current
-    var frames by remember(o.id) { mutableStateOf<List<ImageBitmap?>>(emptyList()) }
+    var player by remember(o.id) { mutableStateOf<ExoPlayer?>(null) }
+    DisposableEffect(o.id) {
+        onDispose {
+            player?.release()
+            player = null
+        }
+    }
     val src = o.sourceMs.coerceAtLeast(1L)
-    val interval = maxOf(83L, src / 150L)
 
-    LaunchedEffect(o.id) {
+    LaunchedEffect(o.id, o.startMs, o.durationMs, o.srcStartMs, isPlaying) {
         val uri = o.imageUri ?: return@LaunchedEffect
-        withContext(Dispatchers.IO) {
-            val r = MediaMetadataRetriever()
-            try {
-                r.setDataSource(context, uri)
-                val tw = 176
-                val th = (tw / o.aspect.coerceAtLeast(0.01f)).toInt().coerceIn(32, 400)
-                val n = ((src + interval - 1) / interval).toInt().coerceAtLeast(1)
-                val arr = arrayOfNulls<ImageBitmap>(n)
-                var sincePublish = 0
-                for (stage in 0..1) {
-                    for (i in 0 until n) {
-                        if ((i % 3 == 0) != (stage == 0)) continue
-                        ensureActive()
-                        val raw = try {
-                            r.getScaledFrameAtTime(i * interval * 1000L, MediaMetadataRetriever.OPTION_CLOSEST, tw, th)
-                        } catch (e: Exception) {
-                            null
-                        }
-                        if (raw != null) {
-                            val small = raw.copy(Bitmap.Config.RGB_565, false) ?: raw
-                            if (small !== raw) raw.recycle()
-                            arr[i] = small.asImageBitmap()
-                        }
-                        sincePublish++
-                        if (sincePublish >= 12 || (stage == 0 && i == 0)) {
-                            sincePublish = 0
-                            val snap = arr.toList()
-                            withContext(Dispatchers.Main) { frames = snap }
-                        }
-                    }
-                    val snap = arr.toList()
-                    withContext(Dispatchers.Main) { frames = snap }
+        snapshotFlow { st.timeMs }.collect { t ->
+            val active = t >= o.startMs && t < o.startMs + o.durationMs
+            var p = player
+            if (!active) {
+                if (p != null) {
+                    p.release()
+                    player = null
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // abaikan: hanya pratinjau
-            } finally {
-                try {
-                    r.release()
-                } catch (e: Exception) {
-                    // abaikan
+                return@collect
+            }
+            if (p == null) {
+                p = ExoPlayer.Builder(context).setLoadControl(smallLoadControl()).build().apply {
+                    volume = 0f
+                    repeatMode = Player.REPEAT_MODE_ALL
+                    setMediaItem(MediaItem.fromUri(uri))
+                    prepare()
+                    playWhenReady = false
                 }
+                player = p
+            }
+            val pos = ((t - o.startMs).coerceAtLeast(0L) + o.srcStartMs) % src
+            if (isPlaying) {
+                if (!p.playWhenReady) {
+                    p.seekTo(pos)
+                    p.play()
+                }
+            } else {
+                if (p.playWhenReady) p.pause()
+                p.seekTo(pos)
             }
         }
     }
 
-    val t = st.timeMs
-    val active = t >= o.startMs && t < o.startMs + o.durationMs
-    if (active && frames.isNotEmpty()) {
-        val want = (((t - o.startMs).coerceAtLeast(0L) % src) / interval).toInt().coerceIn(0, frames.lastIndex)
-        var f: ImageBitmap? = null
-        var k = want
-        while (k >= 0 && f == null) {
-            f = frames[k]
-            k--
-        }
-        if (f == null) {
-            k = want + 1
-            while (k <= frames.lastIndex && f == null) {
-                f = frames[k]
-                k++
-            }
-        }
-        if (f != null) {
-            val wDp = frameW * o.size
-            val hDp = wDp / o.aspect.coerceAtLeast(0.01f)
-            Image(
-                bitmap = f,
-                contentDescription = null,
-                contentScale = ContentScale.FillBounds,
+    val p = player
+    if (p != null) {
+        val wDp = frameW * o.size
+        val hDp = wDp / o.aspect.coerceAtLeast(0.01f)
+        key(p) {
+            AndroidView(
                 modifier = Modifier
                     .offset(x = frameW * (1f + o.x) / 2f - wDp / 2f, y = frameH * (1f + o.y) / 2f - hDp / 2f)
-                    .size(wDp, hDp),
+                    .requiredSize(wDp, hDp),
+                factory = { ctx ->
+                    (LayoutInflater.from(ctx).inflate(R.layout.player_texture, null) as PlayerView).apply {
+                        this.player = p
+                        useController = false
+                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    }
+                },
             )
         }
     }
