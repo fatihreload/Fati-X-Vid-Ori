@@ -35,6 +35,7 @@ import androidx.media3.effect.Presentation
 import androidx.media3.effect.RgbAdjustment
 import androidx.media3.effect.RgbFilter
 import androidx.media3.effect.ScaleAndRotateTransformation
+import androidx.media3.effect.SingleColorLut
 import androidx.media3.effect.SpeedChangeEffect
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
@@ -213,6 +214,10 @@ object Exporter {
         if (c.brightness != 0f) l += Brightness(c.brightness)
         if (c.contrast != 0f) l += Contrast(c.contrast)
         if (c.saturation != 0f) l += HslAdjustment.Builder().adjustSaturation(c.saturation * 100f).build()
+        // Sesuaikan: sorotan/bayangan/putih/hitam/suhu/rona/pudar/kecemerlangan lewat tabel warna 3D
+        if (c.needsLut()) l += SingleColorLut.createFromCube(buildLutCube(c))
+        // Pertajam / kejernihan / vinyet lewat shader khusus
+        if (c.needsSpatial()) l += SpatialAdjustEffect(c.sharpen, c.clarity, c.vignette)
         return l
     }
 

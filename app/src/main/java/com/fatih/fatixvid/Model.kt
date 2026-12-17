@@ -37,6 +37,18 @@ data class Clip(
     val brightness: Float = 0f,
     val contrast: Float = 0f,
     val saturation: Float = 0f,
+    // Penyesuaian tambahan (menu Efek > Sesuaikan). Semua 0 = tanpa perubahan.
+    val brilliance: Float = 0f,   // -1..1
+    val sharpen: Float = 0f,      // 0..1
+    val clarity: Float = 0f,      // -1..1
+    val highlights: Float = 0f,   // -1..1
+    val shadows: Float = 0f,      // -1..1
+    val whites: Float = 0f,       // -1..1
+    val blacks: Float = 0f,       // -1..1
+    val temperature: Float = 0f,  // -1..1 (dingin..hangat)
+    val tint: Float = 0f,         // -1..1 (hijau..magenta)
+    val fade: Float = 0f,         // 0..1
+    val vignette: Float = 0f,     // 0..1
 ) {
     val durationMs: Long get() = ((trimEndMs - trimStartMs) / speed).toLong().coerceAtLeast(1L)
     val displayAspect: Float

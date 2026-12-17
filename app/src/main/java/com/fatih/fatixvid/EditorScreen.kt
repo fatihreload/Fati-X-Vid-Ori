@@ -85,6 +85,8 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.graphics.ImageBitmap
@@ -569,6 +571,29 @@ fun EditorScreen() {
                                 applyPreviewFilter(it, pvClip)
                             },
                         )
+                        val vig = pvClip?.vignette ?: 0f
+                        if (vig > 0f) {
+                            Canvas(Modifier.fillMaxSize()) {
+                                val w = size.width
+                                val h = size.height
+                                val al = (vig * 0.9f).coerceIn(0f, 1f)
+                                withTransform({ scale(1f, h / w, pivot = Offset(w / 2f, h / 2f)) }) {
+                                    drawRect(
+                                        brush = Brush.radialGradient(
+                                            0.45f to Color.Transparent,
+                                            0.6f to Color.Black.copy(alpha = 0.18f * al),
+                                            0.725f to Color.Black.copy(alpha = 0.5f * al),
+                                            0.85f to Color.Black.copy(alpha = 0.82f * al),
+                                            1f to Color.Black.copy(alpha = al),
+                                            center = Offset(w / 2f, h / 2f),
+                                            radius = w * 0.7071f,
+                                        ),
+                                        topLeft = Offset(0f, (h - w) / 2f),
+                                        size = Size(w, w),
+                                    )
+                                }
+                            }
+                        }
                         project.overlays.filter { it.kind == OverlayKind.VIDEO }.sortedBy { it.layer }.forEach { ov ->
                             key(ov.id) { OverlayVideoView(ov, st, isPlaying, maxWidth, maxHeight) }
                         }
@@ -636,7 +661,10 @@ fun EditorScreen() {
                 }
             }
 
-            if (!fullscreen) {
+            if (!fullscreen && menu == ToolMenu.EFFECT) {
+                // Menu Efek > Sesuaikan: menggantikan timeline + toolbar (tinggi sama) agar pratinjau tidak berubah
+                AdjustPanel(clip = clipTarget, st = st, onClose = { menu = ToolMenu.ROOT; panel = null })
+            } else if (!fullscreen) {
                 Timeline(
                     st = st,
                     scroll = scroll,
@@ -677,22 +705,6 @@ fun EditorScreen() {
                                 }
                             }
                             Hint("Berlaku untuk klip yang dipilih / di posisi kepala putar")
-                        }
-                    }
-
-                    ToolMenu.EFFECT -> PanelBox("Efek - Penyesuaian", onClose = { menu = ToolMenu.ROOT }) {
-                        if (clipTarget == null) {
-                            Hint("Tambahkan video terlebih dahulu")
-                        } else {
-                            LabeledSlider("Kecerahan", "${(clipTarget.brightness * 100).roundToInt()}", clipTarget.brightness, -0.6f..0.6f,
-                                { v -> st.updateClip(clipTarget.id, live = true) { it.copy(brightness = v) } }, { st.endLive() })
-                            LabeledSlider("Kontras", "${(clipTarget.contrast * 100).roundToInt()}", clipTarget.contrast, -0.6f..0.6f,
-                                { v -> st.updateClip(clipTarget.id, live = true) { it.copy(contrast = v) } }, { st.endLive() })
-                            LabeledSlider("Saturasi", "${(clipTarget.saturation * 100).roundToInt()}", clipTarget.saturation, -1f..1f,
-                                { v -> st.updateClip(clipTarget.id, live = true) { it.copy(saturation = v) } }, { st.endLive() })
-                            TextButton(onClick = {
-                                st.updateClip(clipTarget.id) { it.copy(brightness = 0f, contrast = 0f, saturation = 0f) }
-                            }) { Text("Atur ulang") }
                         }
                     }
 

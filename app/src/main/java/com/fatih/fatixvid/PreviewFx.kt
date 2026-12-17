@@ -66,6 +66,21 @@ private fun previewColorMatrix(c: Clip): ColorMatrix? {
         )
     }
 
+    // out = g * x + (1 - g) * pivot  (pivot 0 = ungkit sorotan, pivot 1 = ungkit bayangan)
+    fun gain(g: Float, pivot: Float) {
+        val t = (1f - g) * pivot * 255f
+        cat(
+            ColorMatrix(
+                floatArrayOf(
+                    g, 0f, 0f, 0f, t,
+                    0f, g, 0f, 0f, t,
+                    0f, 0f, g, 0f, t,
+                    0f, 0f, 0f, 1f, 0f,
+                )
+            )
+        )
+    }
+
     when (c.filter) {
         VidFilter.NORMAL -> Unit
         VidFilter.BW -> sat(0f)
@@ -87,5 +102,27 @@ private fun previewColorMatrix(c: Clip): ColorMatrix? {
     if (c.brightness != 0f) bright(c.brightness)
     if (c.contrast != 0f) contrast(c.contrast)
     if (c.saturation != 0f) sat((1f + c.saturation).coerceAtLeast(0f))
+    // Perkiraan penyesuaian tambahan (hasil ekspor memakai tabel warna 3D yang lebih presisi)
+    if (c.temperature != 0f) scale(1f + 0.2f * c.temperature, 1f, 1f - 0.2f * c.temperature)
+    if (c.tint != 0f) scale(1f + 0.06f * c.tint, 1f - 0.15f * c.tint, 1f + 0.06f * c.tint)
+    if (c.shadows != 0f) gain(1f - 0.30f * c.shadows, 1f)
+    if (c.highlights != 0f) gain(1f + 0.25f * c.highlights, 0f)
+    if (c.blacks != 0f) gain(1f - 0.15f * c.blacks, 1f)
+    if (c.whites != 0f) gain(1f + 0.20f * c.whites, 0f)
+    if (c.brilliance != 0f) gain(1f - 0.20f * c.brilliance, 1f)
+    if (c.fade != 0f) {
+        val g = 1f - 0.25f * c.fade
+        val t = 0.12f * c.fade * 255f
+        cat(
+            ColorMatrix(
+                floatArrayOf(
+                    g, 0f, 0f, 0f, t,
+                    0f, g, 0f, 0f, t,
+                    0f, 0f, g, 0f, t,
+                    0f, 0f, 0f, 1f, 0f,
+                )
+            )
+        )
+    }
     return if (any) m else null
 }
