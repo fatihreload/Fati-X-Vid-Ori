@@ -655,7 +655,8 @@ fun EditorScreen() {
 
                 // ----- Panel & toolbar -----
                 // Slot tetap: tinggi tidak berubah saat panel dibuka/ditutup, jadi pratinjau stabil.
-                Box(
+                val slotOpen = panel != null || menu == ToolMenu.FILTER || menu == ToolMenu.EFFECT || menu == ToolMenu.RATIO
+                if (slotOpen) Box(
                     Modifier
                         .fillMaxWidth()
                         .height(PANEL_SLOT_H)
@@ -785,8 +786,6 @@ fun EditorScreen() {
                                     }
                                 }
                             }
-                        } else {
-                            Hint("Pilih klip atau overlay di lini masa untuk mengedit. Alat muncul di sini tanpa mengecilkan pratinjau.")
                         }
                     }
                 }
@@ -969,9 +968,8 @@ private fun ToolbarRow(content: @Composable RowScope.() -> Unit) {
         Modifier
             .fillMaxWidth()
             .background(Color(0xFF161618))
-            .height(62.dp)
             .horizontalScroll(rememberScrollState())
-            .padding(vertical = 6.dp),
+            .padding(vertical = 8.dp),
         content = content,
     )
 }
