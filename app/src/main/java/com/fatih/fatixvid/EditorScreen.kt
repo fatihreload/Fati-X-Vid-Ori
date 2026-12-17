@@ -569,7 +569,7 @@ fun EditorScreen() {
                                 applyPreviewFilter(it, pvClip)
                             },
                         )
-                        project.overlays.filter { it.kind == OverlayKind.VIDEO }.forEach { ov ->
+                        project.overlays.filter { it.kind == OverlayKind.VIDEO }.sortedBy { it.layer }.forEach { ov ->
                             key(ov.id) { OverlayVideoView(ov, st, isPlaying, maxWidth, maxHeight) }
                         }
                         Canvas(Modifier.fillMaxSize()) {
@@ -578,7 +578,7 @@ fun EditorScreen() {
                             val t = st.timeMs
                             var selRect: android.graphics.RectF? = null
                             drawIntoCanvas { c ->
-                                project.overlays.forEach { o ->
+                                project.overlays.sortedBy { it.layer }.forEach { o ->
                                     if (t >= o.startMs && t < o.startMs + o.durationMs) {
                                         val r = drawOverlayItem(c.nativeCanvas, w, h, o, images)
                                         if (r != null && o.id == st.selectedOverlayId) selRect = r
@@ -779,7 +779,7 @@ fun EditorScreen() {
                                     }
                                     ToolPanel.DURATION -> {
                                         if (selOv == null) Hint("Pilih teks atau gambar di lini masa") else {
-                                            val maxD = maxOf(600f, (total - selOv.startMs).toFloat())
+                                            val maxD = maxOf(600f, (st.rightBound(selOv) - selOv.startMs).toFloat())
                                             LabeledSlider("Durasi", "%.1f dtk".format(selOv.durationMs / 1000f), selOv.durationMs.toFloat(), 500f..maxD,
                                                 { v -> st.updateOverlay(selOv.id, live = true) { it.copy(durationMs = v.toLong()) } }, { st.endLive() })
                                         }
@@ -994,8 +994,11 @@ private fun ToolItem(
             .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(glyph, fontSize = 22.sp, color = tint)
-        Text(label, fontSize = 12.sp, color = tint, maxLines = 1)
+        // Kotak ikon setinggi tetap supaya ikon dan label tiap tombol selalu sejajar
+        Box(Modifier.height(32.dp), contentAlignment = Alignment.Center) {
+            Text(glyph, fontSize = 22.sp, color = tint, lineHeight = 24.sp, textAlign = TextAlign.Center)
+        }
+        Text(label, fontSize = 12.sp, color = tint, maxLines = 1, lineHeight = 16.sp, textAlign = TextAlign.Center)
     }
 }
 

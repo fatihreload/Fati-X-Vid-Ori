@@ -9,6 +9,9 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import kotlin.math.abs
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -83,138 +86,144 @@ fun Timeline(
     val contentWidth = areaDp + totalDp
     val allMuted = p.clips.isNotEmpty() && p.clips.all { it.volume == 0f }
     val trackBg = Color(0xFF2A2A2E)
+    val maxLayer = p.overlays.maxOfOrNull { it.layer } ?: -1
+    // Selalu ada satu jalur kosong di akhir: taruh/seret overlay ke sana untuk membuat layer baru.
+    val laneCount = minOf(maxLayer + 2, MAX_LAYERS)
+    val vScroll = rememberScrollState()
 
-    Row(
+    Box(
         Modifier
             .fillMaxWidth()
             .height(TIMELINE_HEIGHT)
             .background(Color(0xFF121214))
     ) {
-        // Kolom kiri: pintasan per trek
-        Column(
+        Row(
             Modifier
-                .width(78.dp)
-                .fillMaxHeight()
-                .padding(start = 8.dp, end = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp),
+                .fillMaxSize()
+                .verticalScroll(vScroll)
         ) {
-            Spacer(Modifier.height(RULER_H))
+            // Kolom kiri: pintasan per trek
             Column(
                 Modifier
-                    .fillMaxWidth()
-                    .height(VIDEO_H)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(trackBg)
-                    .clickable(onClick = onToggleMute),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
+                    .width(78.dp)
+                    .padding(start = 8.dp, end = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                Text(if (allMuted) "🔇" else "🔊", fontSize = 16.sp)
-                Text("Bisukan audio", fontSize = 9.sp, color = Color(0xFFD0D0D8), maxLines = 1)
+                Spacer(Modifier.height(RULER_H))
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(VIDEO_H)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(trackBg)
+                        .clickable(onClick = onToggleMute),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Text(if (allMuted) "🔇" else "🔊", fontSize = 16.sp)
+                    Text("Bisukan audio", fontSize = 9.sp, color = Color(0xFFD0D0D8), maxLines = 1)
+                }
+                repeat(laneCount) { SideIcon(if (it == 0) "▣" else "${it + 1}", trackBg) }
+                SideIcon("♪", trackBg)
             }
-            SideIcon("▣", trackBg)
-            SideIcon("♪", trackBg)
-            SideIcon("T", trackBg)
-        }
 
-        // Area timeline
-        Box(
-            Modifier
-                .weight(1f)
-                .fillMaxHeight()
-                .onSizeChanged { areaPx = it.width }
-        ) {
+            // Area timeline
             Box(
                 Modifier
-                    .fillMaxSize()
-                    .horizontalScroll(scroll)
+                    .weight(1f)
+                    .onSizeChanged { areaPx = it.width }
             ) {
-                Column(
-                    Modifier.width(contentWidth),
-                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(scroll)
                 ) {
-                    Ruler(p.totalMs)
-                    // Trek video
-                    Row(
-                        Modifier
-                            .padding(start = PLAYHEAD_PAD.dp)
-                            .height(VIDEO_H),
-                        verticalAlignment = Alignment.CenterVertically,
+                    Column(
+                        Modifier.width(contentWidth),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
-                        p.clips.forEach { c ->
-                            key(c.id) {
-                                ClipBlock(
-                                    c = c,
-                                    selected = c.id == st.selectedClipId,
-                                    thumbs = thumbs[c.uri.toString()],
-                                    st = st,
-                                )
+                        Ruler(p.totalMs)
+                        // Trek video utama
+                        Row(
+                            Modifier
+                                .padding(start = PLAYHEAD_PAD.dp)
+                                .height(VIDEO_H),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            p.clips.forEach { c ->
+                                key(c.id) {
+                                    ClipBlock(
+                                        c = c,
+                                        selected = c.id == st.selectedClipId,
+                                        thumbs = thumbs[c.uri.toString()],
+                                        st = st,
+                                    )
+                                }
+                            }
+                            Box(
+                                Modifier
+                                    .padding(start = 8.dp)
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color.White)
+                                    .clickable(onClick = onAddVideo),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text("+", color = Color.Black, fontSize = 26.sp, fontWeight = FontWeight.Bold)
                             }
                         }
+                        // Jalur overlay: banyak layer (teks, gambar, video)
+                        OverlayArea(st, laneCount, totalDp, trackBg, onAddImage)
+                        // Trek audio
                         Box(
                             Modifier
-                                .padding(start = 8.dp)
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Color.White)
-                                .clickable(onClick = onAddVideo),
-                            contentAlignment = Alignment.Center,
+                                .padding(start = PLAYHEAD_PAD.dp)
+                                .height(TRACK_H)
                         ) {
-                            Text("+", color = Color.Black, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                    // Trek overlay (gambar & video) tepat di bawah video utama
-                    OverlayRow(st, { it.kind != OverlayKind.TEXT }, "+  Tambahkan overlay", Color(0xFF7E57C2), trackBg, onAddImage)
-                    // Trek audio
-                    Box(
-                        Modifier
-                            .padding(start = PLAYHEAD_PAD.dp)
-                            .height(TRACK_H)
-                    ) {
-                        val m = p.music
-                        if (m == null) {
-                            Box(
-                                Modifier
-                                    .width(maxOf(totalDp, 220.dp))
-                                    .fillMaxHeight()
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(trackBg)
-                                    .clickable(onClick = onAddAudio),
-                                contentAlignment = Alignment.CenterStart,
-                            ) {
-                                Text("+  Tambahkan audio", fontSize = 12.sp, color = Color(0xFFB8B8C0), modifier = Modifier.padding(start = 10.dp))
-                            }
-                        } else {
-                            Box(
-                                Modifier
-                                    .width((minOf(m.durationMs, p.totalMs) * DP_PER_MS).dp)
-                                    .fillMaxHeight()
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(Color(0xFF1E8E7E)),
-                                contentAlignment = Alignment.CenterStart,
-                            ) {
-                                Text(
-                                    "♪ ${m.name}",
-                                    fontSize = 11.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 8.dp),
-                                )
+                            val m = p.music
+                            if (m == null) {
+                                Box(
+                                    Modifier
+                                        .width(maxOf(totalDp, 220.dp))
+                                        .fillMaxHeight()
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(trackBg)
+                                        .clickable(onClick = onAddAudio),
+                                    contentAlignment = Alignment.CenterStart,
+                                ) {
+                                    Text("+  Tambahkan audio", fontSize = 12.sp, color = Color(0xFFB8B8C0), modifier = Modifier.padding(start = 10.dp))
+                                }
+                            } else {
+                                Box(
+                                    Modifier
+                                        .width((minOf(m.durationMs, p.totalMs) * DP_PER_MS).dp)
+                                        .fillMaxHeight()
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color(0xFF1E8E7E)),
+                                    contentAlignment = Alignment.CenterStart,
+                                ) {
+                                    Text(
+                                        "♪ ${m.name}",
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 8.dp),
+                                    )
+                                }
                             }
                         }
                     }
-                    OverlayRow(st, { it.kind == OverlayKind.TEXT }, "+  Tambahkan teks", Color(0xFFB8860B), trackBg, onAddText)
                 }
             }
-            // Kepala putar
-            Box(
-                Modifier
-                    .padding(start = PLAYHEAD_PAD.dp)
-                    .width(2.dp)
-                    .fillMaxHeight()
-                    .background(Color.White)
-            )
         }
+        // Kepala putar (tetap di tempat saat timeline digulir ke atas/bawah)
+        Box(
+            Modifier
+                .padding(start = 78.dp + PLAYHEAD_PAD.dp)
+                .width(2.dp)
+                .fillMaxHeight()
+                .background(Color.White)
+        )
     }
 }
 
@@ -386,50 +395,57 @@ private fun BoxScope.TrimHandle(align: Alignment, onDrag: (Float) -> Unit, onEnd
     }
 }
 
+private val LANE_PITCH = TRACK_H + 5.dp
+
+/**
+ * Semua jalur overlay dalam satu kotak: batang overlay diposisikan dengan offset (x = waktu, y = jalur),
+ * sehingga saat diseret pindah jalur, batang tidak dibuat ulang dan gestur tidak terputus.
+ */
 @Composable
-private fun OverlayRow(
-    st: EditorState,
-    filter: (Overlay) -> Boolean,
-    placeholder: String,
-    color: Color,
-    trackBg: Color,
-    onAdd: () -> Unit,
-) {
-    val items = st.project.overlays.filter(filter)
+private fun OverlayArea(st: EditorState, laneCount: Int, totalDp: androidx.compose.ui.unit.Dp, trackBg: Color, onAdd: () -> Unit) {
+    val items = st.project.overlays
     Box(
         Modifier
             .fillMaxWidth()
-            .height(TRACK_H)
+            .height(LANE_PITCH * laneCount - 5.dp)
     ) {
-        if (items.isEmpty()) {
+        for (lane in 0 until laneCount) {
+            val empty = items.none { it.layer == lane }
             Box(
                 Modifier
+                    .offset(y = LANE_PITCH * lane)
                     .padding(start = PLAYHEAD_PAD.dp)
-                    .width(maxOf((st.project.totalMs * DP_PER_MS).dp, 220.dp))
-                    .fillMaxHeight()
+                    .width(maxOf(totalDp, 220.dp))
+                    .height(TRACK_H)
                     .clip(RoundedCornerShape(6.dp))
                     .background(trackBg)
-                    .clickable(onClick = onAdd),
+                    .then(if (empty) Modifier.clickable(onClick = onAdd) else Modifier),
                 contentAlignment = Alignment.CenterStart,
             ) {
-                Text(placeholder, fontSize = 12.sp, color = Color(0xFFB8B8C0), modifier = Modifier.padding(start = 10.dp))
+                if (empty) {
+                    Text(
+                        if (lane == 0) "+  Tambahkan overlay" else "+  Layer ${lane + 1}",
+                        fontSize = 12.sp, color = Color(0xFFB8B8C0), modifier = Modifier.padding(start = 10.dp),
+                    )
+                }
             }
-        } else {
-            items.forEach { o -> key(o.id) { OverlayBar(o, color, st) } }
         }
+        items.forEach { o -> key(o.id) { OverlayBar(o, st) } }
     }
 }
 
 @Composable
-private fun OverlayBar(o: Overlay, color: Color, st: EditorState) {
+private fun OverlayBar(o: Overlay, st: EditorState) {
     val density = LocalDensity.current
     val pxPerMs = with(density) { DP_PER_MS.dp.toPx() }
+    val lanePx = with(density) { LANE_PITCH.toPx() }
     val selected = st.selectedOverlayId == o.id
+    val color = if (o.kind == OverlayKind.TEXT) Color(0xFFB8860B) else Color(0xFF7E57C2)
     Box(
         Modifier
-            .offset(x = PLAYHEAD_PAD.dp + (o.startMs * DP_PER_MS).dp)
+            .offset(x = PLAYHEAD_PAD.dp + (o.startMs * DP_PER_MS).dp, y = LANE_PITCH * o.layer)
             .width((o.durationMs * DP_PER_MS).dp)
-            .fillMaxHeight()
+            .height(TRACK_H)
             .clip(RoundedCornerShape(6.dp))
             .background(color)
             .then(if (selected) Modifier.border(2.dp, Color.White, RoundedCornerShape(6.dp)) else Modifier)
@@ -440,18 +456,23 @@ private fun OverlayBar(o: Overlay, color: Color, st: EditorState) {
                 }
             }
             .pointerInput(o.id) {
-                detectHorizontalDragGestures(
+                var accY = 0f
+                // Seret kiri-kanan = geser waktu; seret atas-bawah = pindah layer.
+                detectDragGestures(
                     onDragStart = {
                         st.selectedClipId = null
                         st.selectedOverlayId = o.id
+                        accY = 0f
                     },
                     onDragEnd = { st.endLive() },
                     onDragCancel = { st.endLive() },
-                ) { change, dx ->
+                ) { change, drag ->
                     change.consume()
-                    st.updateOverlay(o.id, live = true) {
-                        val maxStart = (st.project.totalMs - it.durationMs).coerceAtLeast(0L)
-                        it.copy(startMs = (it.startMs + dx / pxPerMs).toLong().coerceIn(0L, maxStart))
+                    st.moveOverlay(o.id, drag.x / pxPerMs)
+                    accY += drag.y
+                    if (abs(accY) > lanePx * 0.6f) {
+                        st.shiftLayer(o.id, if (accY > 0f) 1 else -1)
+                        accY = 0f
                     }
                 }
             },
@@ -464,7 +485,8 @@ private fun OverlayBar(o: Overlay, color: Color, st: EditorState) {
                 onDrag = { dx ->
                     val want = (dx / pxPerMs).toLong()
                     st.updateOverlay(o.id, live = true) { cur ->
-                        val minBack = if (isVideo) minOf(cur.startMs, cur.srcStartMs) else cur.startMs
+                        val room = cur.startMs - st.leftBound(cur)
+                        val minBack = if (isVideo) minOf(room, cur.srcStartMs) else room
                         val d = want.coerceIn(-minBack, (cur.durationMs - 300L).coerceAtLeast(0L))
                         cur.copy(
                             startMs = cur.startMs + d,
@@ -480,7 +502,7 @@ private fun OverlayBar(o: Overlay, color: Color, st: EditorState) {
                 onDrag = { dx ->
                     val want = (dx / pxPerMs).toLong()
                     st.updateOverlay(o.id, live = true) { cur ->
-                        val room = st.project.totalMs - cur.startMs
+                        val room = st.rightBound(cur).coerceAtMost(maxOf(st.project.totalMs, cur.startMs + cur.durationMs)) - cur.startMs
                         val maxDur = if (cur.kind == OverlayKind.VIDEO) minOf(cur.sourceMs - cur.srcStartMs, room) else room
                         cur.copy(durationMs = (cur.durationMs + want).coerceIn(300L, maxOf(300L, maxDur)))
                     }

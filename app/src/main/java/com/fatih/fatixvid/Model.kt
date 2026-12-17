@@ -43,6 +43,8 @@ data class Clip(
         get() = if (rotation % 180 == 0) width.toFloat() / height else height.toFloat() / width
 }
 
+const val MAX_LAYERS = 8
+
 enum class OverlayKind { TEXT, IMAGE, VIDEO }
 
 /**
@@ -66,6 +68,7 @@ data class Overlay(
     val srcStartMs: Long = 0L,    // titik awal pemutaran di dalam video sumber (untuk overlay video)
     val aspect: Float = 1f,       // rasio lebar/tinggi (untuk overlay video)
     val rotation: Float = 0f,
+    val layer: Int = 0,           // jalur (lane) overlay di timeline; makin besar = makin di atas saat dirender
 )
 
 data class MusicTrack(

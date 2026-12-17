@@ -61,6 +61,58 @@ class EditorState {
 
     fun endLive() {
         liveOpen = false
+        val c = compactLayers(project)
+        if (c !== project) project = c
+    }
+
+    /** Rapatkan nomor layer supaya tidak ada jalur kosong di tengah (mis. 0,2 -> 0,1). */
+    private fun compactLayers(p: Project): Project {
+        val used = p.overlays.map { it.layer }.distinct().sorted()
+        if (used == used.indices.toList()) return p
+        val map = used.withIndex().associate { it.value to it.index }
+        return p.copy(overlays = p.overlays.map { it.copy(layer = map[it.layer] ?: 0) })
+    }
+
+    // ---- Layer overlay ----
+    private fun overlapsInLayer(layer: Int, start: Long, end: Long, excludeId: Long?): Boolean =
+        project.overlays.any {
+            it.id != excludeId && it.layer == layer && it.startMs < end && start < it.startMs + it.durationMs
+        }
+
+    /** Layer terendah yang pada rentang waktu tersebut masih kosong. */
+    fun freeLayer(start: Long, dur: Long, excludeId: Long?): Int {
+        for (l in 0 until MAX_LAYERS) if (!overlapsInLayer(l, start, start + dur, excludeId)) return l
+        return MAX_LAYERS - 1
+    }
+
+    /** Batas kiri (ms) yang boleh dicapai overlay di jalurnya tanpa menabrak tetangga. */
+    fun leftBound(o: Overlay): Long =
+        project.overlays
+            .filter { it.id != o.id && it.layer == o.layer && it.startMs < o.startMs }
+            .maxOfOrNull { it.startMs + it.durationMs }?.coerceAtMost(o.startMs) ?: 0L
+
+    /** Batas kanan (ms) yang boleh dicapai overlay di jalurnya. */
+    fun rightBound(o: Overlay): Long =
+        project.overlays
+            .filter { it.id != o.id && it.layer == o.layer && it.startMs >= o.startMs }
+            .minOfOrNull { it.startMs }?.coerceAtLeast(o.startMs + o.durationMs) ?: maxOf(project.totalMs, o.startMs + o.durationMs)
+
+    fun moveOverlay(id: Long, dxMs: Float) {
+        updateOverlay(id, live = true) { o ->
+            val lo = leftBound(o)
+            val hi = (rightBound(o).coerceAtMost(maxOf(project.totalMs, o.startMs + o.durationMs)) - o.durationMs).coerceAtLeast(lo)
+            o.copy(startMs = (o.startMs + dxMs).toLong().coerceIn(lo, hi))
+        }
+    }
+
+    /** Pindah satu jalur ke atas (-1) / bawah (+1). Gagal jika jalur tujuan terisi pada waktu itu. */
+    fun shiftLayer(id: Long, dir: Int): Boolean {
+        val o = project.overlays.firstOrNull { it.id == id } ?: return false
+        val nl = o.layer + dir
+        if (nl < 0 || nl >= MAX_LAYERS) return false
+        if (overlapsInLayer(nl, o.startMs, o.startMs + o.durationMs, id)) return false
+        updateOverlay(id, live = true) { it.copy(layer = nl) }
+        return true
     }
 
     fun undo() {
@@ -122,7 +174,8 @@ class EditorState {
     }
 
     // ---- Overlay (teks & gambar) ----
-    fun addOverlay(o: Overlay) {
+    fun addOverlay(o0: Overlay) {
+        val o = o0.copy(layer = freeLayer(o0.startMs, o0.durationMs, null))
         edit { it.copy(overlays = it.overlays + o) }
         selectedClipId = null
         selectedOverlayId = o.id
@@ -152,7 +205,7 @@ class EditorState {
     }
 
     fun deleteOverlay(id: Long) {
-        edit { it.copy(overlays = it.overlays.filter { o -> o.id != id }) }
+        edit { compactLayers(it.copy(overlays = it.overlays.filter { o -> o.id != id })) }
     }
 
     fun splitOverlayAtPlayhead(): Boolean {

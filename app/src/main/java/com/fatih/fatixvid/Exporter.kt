@@ -148,7 +148,7 @@ private class TimelineOverlay(
 
     override fun getBitmap(presentationTimeUs: Long): Bitmap {
         val t = presentationTimeUs / 1000L
-        val active = items.filter { t >= it.startMs && t < it.startMs + it.durationMs }
+        val active = items.filter { t >= it.startMs && t < it.startMs + it.durationMs }.sortedBy { it.layer }
         if (active.isEmpty()) return blank
         val key = ArrayList<Long>()
         for (o in active) {

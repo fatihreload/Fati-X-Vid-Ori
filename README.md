@@ -9,6 +9,7 @@ Editor video Android (Kotlin + Jetpack Compose + Media3) dengan tampilan bergaya
 - Trek audio: tambah musik dari berkas, atur volume
 - Trek teks: banyak teks dengan warna, ukuran, tebal, durasi; geser di pratinjau untuk memindahkan
 - Trek overlay (gambar/video): potong di timeline (tarik tepi / Bagi ✂), geser kiri-kanan-atas-bawah, perbesar/perkecil, putar; lewat tombol di panel Posisi atau langsung di pratinjau (1 jari geser, 2 jari cubit + putar)
+- Banyak layer overlay seperti CapCut: teks/gambar/video di jalur sendiri, seret atas-bawah untuk pindah layer, seret ke jalur kosong paling bawah untuk membuat layer baru; timeline bisa digulir vertikal
 - Panel alat memakai slot tinggi tetap, jadi pratinjau tidak mengecil saat mengedit
 - Filter (Hitam Putih, Hangat, Dingin, Pudar, Vivid, Sepia) dan penyesuaian kecerahan/kontras/saturasi
 - Rasio proyek: Asli, 9:16, 16:9, 1:1, 4:5, 3:4
