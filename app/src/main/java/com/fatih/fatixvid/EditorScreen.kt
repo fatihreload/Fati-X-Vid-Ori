@@ -978,15 +978,16 @@ private fun LabeledSlider(
 }
 
 /**
- * Pratinjau overlay video tanpa pemutar/decoder kedua (hemat memori): frame diambil sekali dalam
- * resolusi kecil lalu ditampilkan mengikuti kepala putar. Hasil ekspor tetap video penuh.
+ * Pratinjau overlay video tanpa pemutar/decoder kedua (hemat memori): frame kecil diambil di latar
+ * belakang (kasar dulu, lalu dirapatkan sampai ~12 fps) dan ditampilkan mengikuti kepala putar.
+ * Hasil ekspor tetap memakai video penuh dengan gerakan normal.
  */
 @Composable
 private fun OverlayVideoView(o: Overlay, st: EditorState, frameW: Dp, frameH: Dp) {
     val context = LocalContext.current
-    var frames by remember(o.id) { mutableStateOf<List<ImageBitmap>>(emptyList()) }
+    var frames by remember(o.id) { mutableStateOf<List<ImageBitmap?>>(emptyList()) }
     val src = o.sourceMs.coerceAtLeast(1L)
-    val interval = maxOf(300L, src / 30L)
+    val interval = maxOf(83L, src / 150L)
 
     LaunchedEffect(o.id) {
         val uri = o.imageUri ?: return@LaunchedEffect
@@ -994,26 +995,35 @@ private fun OverlayVideoView(o: Overlay, st: EditorState, frameW: Dp, frameH: Dp
             val r = MediaMetadataRetriever()
             try {
                 r.setDataSource(context, uri)
-                val tw = 200
+                val tw = 176
                 val th = (tw / o.aspect.coerceAtLeast(0.01f)).toInt().coerceIn(32, 400)
-                val out = ArrayList<ImageBitmap>()
-                var t = 0L
-                while (t < src) {
-                    ensureActive()
-                    val b = try {
-                        r.getScaledFrameAtTime(t * 1000L, MediaMetadataRetriever.OPTION_CLOSEST, tw, th)
-                    } catch (e: Exception) {
-                        null
+                val n = ((src + interval - 1) / interval).toInt().coerceAtLeast(1)
+                val arr = arrayOfNulls<ImageBitmap>(n)
+                var sincePublish = 0
+                for (stage in 0..1) {
+                    for (i in 0 until n) {
+                        if ((i % 3 == 0) != (stage == 0)) continue
+                        ensureActive()
+                        val raw = try {
+                            r.getScaledFrameAtTime(i * interval * 1000L, MediaMetadataRetriever.OPTION_CLOSEST, tw, th)
+                        } catch (e: Exception) {
+                            null
+                        }
+                        if (raw != null) {
+                            val small = raw.copy(Bitmap.Config.RGB_565, false) ?: raw
+                            if (small !== raw) raw.recycle()
+                            arr[i] = small.asImageBitmap()
+                        }
+                        sincePublish++
+                        if (sincePublish >= 12 || (stage == 0 && i == 0)) {
+                            sincePublish = 0
+                            val snap = arr.toList()
+                            withContext(Dispatchers.Main) { frames = snap }
+                        }
                     }
-                    if (b != null) out.add(b.asImageBitmap()) else if (out.isNotEmpty()) out.add(out.last())
-                    if (out.size == 1) {
-                        val first = out.toList()
-                        withContext(Dispatchers.Main) { frames = first }
-                    }
-                    t += interval
+                    val snap = arr.toList()
+                    withContext(Dispatchers.Main) { frames = snap }
                 }
-                val all = out.toList()
-                withContext(Dispatchers.Main) { frames = all }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1031,16 +1041,31 @@ private fun OverlayVideoView(o: Overlay, st: EditorState, frameW: Dp, frameH: Dp
     val t = st.timeMs
     val active = t >= o.startMs && t < o.startMs + o.durationMs
     if (active && frames.isNotEmpty()) {
-        val idx = (((t - o.startMs).coerceAtLeast(0L) % src) / interval).toInt().coerceIn(0, frames.lastIndex)
-        val wDp = frameW * o.size
-        val hDp = wDp / o.aspect.coerceAtLeast(0.01f)
-        Image(
-            bitmap = frames[idx],
-            contentDescription = null,
-            contentScale = ContentScale.FillBounds,
-            modifier = Modifier
-                .offset(x = frameW * (1f + o.x) / 2f - wDp / 2f, y = frameH * (1f + o.y) / 2f - hDp / 2f)
-                .size(wDp, hDp),
-        )
+        val want = (((t - o.startMs).coerceAtLeast(0L) % src) / interval).toInt().coerceIn(0, frames.lastIndex)
+        var f: ImageBitmap? = null
+        var k = want
+        while (k >= 0 && f == null) {
+            f = frames[k]
+            k--
+        }
+        if (f == null) {
+            k = want + 1
+            while (k <= frames.lastIndex && f == null) {
+                f = frames[k]
+                k++
+            }
+        }
+        if (f != null) {
+            val wDp = frameW * o.size
+            val hDp = wDp / o.aspect.coerceAtLeast(0.01f)
+            Image(
+                bitmap = f,
+                contentDescription = null,
+                contentScale = ContentScale.FillBounds,
+                modifier = Modifier
+                    .offset(x = frameW * (1f + o.x) / 2f - wDp / 2f, y = frameH * (1f + o.y) / 2f - hDp / 2f)
+                    .size(wDp, hDp),
+            )
+        }
     }
 }
