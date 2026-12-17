@@ -65,6 +65,20 @@ fun drawOverlayItem(
 ): RectF? {
     val cx = w * (1f + o.x) / 2f
     val cy = h * (1f + o.y) / 2f
+    canvas.save()
+    if (o.rotation != 0f) canvas.rotate(o.rotation, cx, cy)
+    val r = drawOverlayItemUnrotated(canvas, w, h, o, images, videoFrames)
+    canvas.restore()
+    return r
+}
+
+/** Kotak pembatas (tanpa rotasi) -> dipakai pratinjau, yang memutar garis seleksinya sendiri. */
+private fun drawOverlayItemUnrotated(
+    canvas: Canvas, w: Int, h: Int, o: Overlay, images: Map<String, Bitmap>,
+    videoFrames: Map<Long, Bitmap>,
+): RectF? {
+    val cx = w * (1f + o.x) / 2f
+    val cy = h * (1f + o.y) / 2f
     if (o.kind == OverlayKind.TEXT) {
         if (o.text.isBlank()) return null
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {

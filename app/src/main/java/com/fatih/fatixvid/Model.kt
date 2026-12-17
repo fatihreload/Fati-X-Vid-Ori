@@ -48,6 +48,7 @@ enum class OverlayKind { TEXT, IMAGE, VIDEO }
 /**
  * size: untuk TEXT = ukuran huruf pada lebar acuan 1080 px; untuk IMAGE = fraksi lebar frame.
  * x, y: pusat objek, -1..1 (y positif = ke bawah).
+ * rotation: putaran objek dalam derajat (searah jarum jam), -180..180.
  */
 data class Overlay(
     val id: Long,
@@ -64,6 +65,7 @@ data class Overlay(
     val sourceMs: Long = 0L,      // durasi sumber (untuk overlay video)
     val srcStartMs: Long = 0L,    // titik awal pemutaran di dalam video sumber (untuk overlay video)
     val aspect: Float = 1f,       // rasio lebar/tinggi (untuk overlay video)
+    val rotation: Float = 0f,
 )
 
 data class MusicTrack(

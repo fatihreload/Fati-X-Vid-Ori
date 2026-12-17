@@ -17,7 +17,17 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateRotation
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.input.pointer.positionChanged
+import kotlinx.coroutines.coroutineScope
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -108,7 +118,10 @@ import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 enum class ToolMenu { ROOT, EDIT, AUDIO, TEXT, OVERLAY, EFFECT, FILTER, RATIO }
-enum class ToolPanel { SPEED, VOLUME, MUSICVOL, TEXTSTYLE, IMGSIZE, DURATION }
+enum class ToolPanel { SPEED, VOLUME, MUSICVOL, TEXTSTYLE, IMGSIZE, DURATION, TRANSFORM }
+
+// Tinggi slot panel dibuat tetap supaya pratinjau tidak mengecil/menutup saat panel dibuka-tutup.
+private val PANEL_SLOT_H = 128.dp
 
 data class TextDialog(val editId: Long?, val initial: String)
 
@@ -438,6 +451,13 @@ fun EditorScreen() {
         }
     }
 
+    // Pilih overlay -> menu overlay/teks terbuka dengan panel posisi (tombol geser, ukuran, putar)
+    LaunchedEffect(st.selectedOverlayId) {
+        val o = st.project.overlays.firstOrNull { it.id == st.selectedOverlayId } ?: return@LaunchedEffect
+        menu = if (o.kind == OverlayKind.TEXT) ToolMenu.TEXT else ToolMenu.OVERLAY
+        panel = ToolPanel.TRANSFORM
+    }
+
     val clipTarget = project.clips.firstOrNull { it.id == st.selectedClipId } ?: project.clips.getOrNull(curIndex)
     val selOv = project.overlays.firstOrNull { it.id == st.selectedOverlayId }
 
@@ -496,17 +516,29 @@ fun EditorScreen() {
                             .clipToBounds()
                             .pointerInput(st.selectedOverlayId) {
                                 val id = st.selectedOverlayId ?: return@pointerInput
-                                detectDragGestures(
-                                    onDragEnd = { st.endLive() },
-                                    onDragCancel = { st.endLive() },
-                                ) { change, drag ->
-                                    change.consume()
-                                    st.updateOverlay(id, live = true) {
-                                        it.copy(
-                                            x = (it.x + drag.x / size.width * 2f).coerceIn(-1f, 1f),
-                                            y = (it.y + drag.y / size.height * 2f).coerceIn(-1f, 1f),
-                                        )
-                                    }
+                                // Satu jari = geser; dua jari = cubit (ukuran) + putar sekaligus.
+                                awaitEachGesture {
+                                    awaitFirstDown(requireUnconsumed = false)
+                                    do {
+                                        val event = awaitPointerEvent()
+                                        val canceled = event.changes.any { it.isConsumed }
+                                        if (!canceled) {
+                                            val zoom = event.calculateZoom()
+                                            val rot = event.calculateRotation()
+                                            val pan = event.calculatePan()
+                                            if (zoom != 1f || rot != 0f || pan != Offset.Zero) {
+                                                st.transformOverlay(
+                                                    id,
+                                                    panX = pan.x / size.width * 2f,
+                                                    panY = pan.y / size.height * 2f,
+                                                    zoom = zoom,
+                                                    rotate = rot,
+                                                )
+                                                event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                            }
+                                        }
+                                    } while (!canceled && event.changes.any { it.pressed })
+                                    st.endLive()
                                 }
                             }
                     ) {
@@ -554,12 +586,15 @@ fun EditorScreen() {
                                 }
                             }
                             selRect?.let { r ->
-                                drawRect(
-                                    color = Color.White,
-                                    topLeft = Offset(r.left, r.top),
-                                    size = Size(r.width(), r.height()),
-                                    style = Stroke(width = 2f),
-                                )
+                                val rot = project.overlays.firstOrNull { it.id == st.selectedOverlayId }?.rotation ?: 0f
+                                rotate(rot, pivot = Offset(r.centerX(), r.centerY())) {
+                                    drawRect(
+                                        color = Color.White,
+                                        topLeft = Offset(r.left, r.top),
+                                        size = Size(r.width(), r.height()),
+                                        style = Stroke(width = 2f),
+                                    )
+                                }
                             }
                         }
                     }
@@ -580,6 +615,14 @@ fun EditorScreen() {
                 }
                 GlyphButton(if (isPlaying) "❚❚" else "▶", enabled = project.clips.isNotEmpty(), size = 24.sp) { togglePlay() }
                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                    GlyphButton("✂", enabled = project.clips.isNotEmpty()) {
+                        pausePlayback()
+                        if (st.selectedOverlayId != null) {
+                            if (!st.splitOverlayAtPlayhead()) notify("Letakkan kepala putar di dalam overlay")
+                        } else if (!st.splitAtPlayhead()) {
+                            notify("Posisi terlalu dekat dengan tepi klip")
+                        }
+                    }
                     GlyphButton(
                         "🗑",
                         enabled = st.selectedOverlayId != null || st.selectedClipId != null,
@@ -611,6 +654,13 @@ fun EditorScreen() {
                 )
 
                 // ----- Panel & toolbar -----
+                // Slot tetap: tinggi tidak berubah saat panel dibuka/ditutup, jadi pratinjau stabil.
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(PANEL_SLOT_H)
+                        .background(Color(0xFF1B1B1E))
+                ) {
                 when (menu) {
                     ToolMenu.FILTER -> PanelBox("Filter", onClose = { menu = ToolMenu.ROOT }) {
                         if (clipTarget == null) {
@@ -668,6 +718,7 @@ fun EditorScreen() {
                                 ToolPanel.TEXTSTYLE -> "Gaya teks"
                                 ToolPanel.IMGSIZE -> "Ukuran gambar"
                                 ToolPanel.DURATION -> "Durasi"
+                                ToolPanel.TRANSFORM -> "Posisi, ukuran & putar"
                             }
                             PanelBox(title, onClose = { panel = null }) {
                                 when (pn) {
@@ -722,6 +773,9 @@ fun EditorScreen() {
                                             LabeledSlider("Ukuran", "${(selOv.size * 100).roundToInt()}%", selOv.size, 0.05f..1f,
                                                 { v -> st.updateOverlay(selOv.id, live = true) { it.copy(size = v) } }, { st.endLive() })
                                     }
+                                    ToolPanel.TRANSFORM -> {
+                                        if (selOv == null) Hint("Pilih teks atau overlay di lini masa") else TransformPanel(st, selOv)
+                                    }
                                     ToolPanel.DURATION -> {
                                         if (selOv == null) Hint("Pilih teks atau gambar di lini masa") else {
                                             val maxD = maxOf(600f, (total - selOv.startMs).toFloat())
@@ -731,8 +785,13 @@ fun EditorScreen() {
                                     }
                                 }
                             }
+                        } else {
+                            Hint("Pilih klip atau overlay di lini masa untuk mengedit. Alat muncul di sini tanpa mengecilkan pratinjau.")
                         }
-                        ToolbarRow {
+                    }
+                }
+                }
+                ToolbarRow {
                             when (menu) {
                                 ToolMenu.ROOT -> {
                                     ToolItem("✂", "Edit") { menu = ToolMenu.EDIT }
@@ -778,6 +837,7 @@ fun EditorScreen() {
                                     ToolItem("✂", "Bagi", isText) {
                                         if (!st.splitOverlayAtPlayhead()) notify("Letakkan kepala putar di dalam teks")
                                     }
+                                    ToolItem("✥", "Posisi", isText, panel == ToolPanel.TRANSFORM) { panel = ToolPanel.TRANSFORM }
                                     ToolItem("✎", "Ubah", isText) { selOv?.let { textDialog = TextDialog(it.id, it.text) } }
                                     ToolItem("Aa", "Gaya", isText, panel == ToolPanel.TEXTSTYLE) { panel = ToolPanel.TEXTSTYLE }
                                     ToolItem("⏱", "Durasi", isText, panel == ToolPanel.DURATION) { panel = ToolPanel.DURATION }
@@ -791,15 +851,16 @@ fun EditorScreen() {
                                     ToolItem("✂", "Bagi", isImg) {
                                         if (!st.splitOverlayAtPlayhead()) notify("Letakkan kepala putar di dalam overlay")
                                     }
+                                    ToolItem("✥", "Posisi", isImg, panel == ToolPanel.TRANSFORM) { panel = ToolPanel.TRANSFORM }
                                     ToolItem("⤡", "Ukuran", isImg, panel == ToolPanel.IMGSIZE) { panel = ToolPanel.IMGSIZE }
                                     ToolItem("⏱", "Durasi", isImg, panel == ToolPanel.DURATION) { panel = ToolPanel.DURATION }
                                     ToolItem("❐", "Duplikat", isImg) { selOv?.let { st.duplicateOverlay(it.id) } }
                                 }
-                                else -> Unit
+                                else -> {
+                                    ToolItem("‹", "Kembali") { menu = ToolMenu.ROOT; panel = null }
+                                }
                             }
                         }
-                    }
-                }
             }
         }
     }
@@ -908,6 +969,7 @@ private fun ToolbarRow(content: @Composable RowScope.() -> Unit) {
         Modifier
             .fillMaxWidth()
             .background(Color(0xFF161618))
+            .height(62.dp)
             .horizontalScroll(rememberScrollState())
             .padding(vertical = 6.dp),
         content = content,
@@ -943,16 +1005,16 @@ private fun ToolItem(
 private fun PanelBox(title: String, onClose: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     Column(
         Modifier
-            .fillMaxWidth()
-            .background(Color(0xFF1B1B1E))
-            .padding(horizontal = 14.dp, vertical = 2.dp)
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 14.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.height(34.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.weight(1f))
             GlyphButton("✓", onClick = onClose)
         }
         content()
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(4.dp))
     }
 }
 
@@ -1042,7 +1104,8 @@ private fun OverlayVideoView(o: Overlay, st: EditorState, isPlaying: Boolean, fr
             AndroidView(
                 modifier = Modifier
                     .offset(x = frameW * (1f + o.x) / 2f - wDp / 2f, y = frameH * (1f + o.y) / 2f - hDp / 2f)
-                    .requiredSize(wDp, hDp),
+                    .requiredSize(wDp, hDp)
+                    .graphicsLayer { rotationZ = o.rotation },
                 factory = { ctx ->
                     (LayoutInflater.from(ctx).inflate(R.layout.player_texture, null) as PlayerView).apply {
                         this.player = p
@@ -1051,6 +1114,74 @@ private fun OverlayVideoView(o: Overlay, st: EditorState, isPlaying: Boolean, fr
                     }
                 },
             )
+        }
+    }
+}
+
+
+/** Tombol yang mengulang aksi selama ditahan (geser halus, ukuran, putar). */
+@Composable
+private fun RepeatButton(glyph: String, onStep: () -> Unit, onEnd: () -> Unit) {
+    val step by rememberUpdatedState(onStep)
+    val end by rememberUpdatedState(onEnd)
+    Box(
+        Modifier
+            .size(38.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0xFF2E2E33))
+            .pointerInput(Unit) {
+                detectTapGestures(onPress = {
+                    coroutineScope {
+                        val job = launch {
+                            step()
+                            delay(350)
+                            while (true) {
+                                step()
+                                delay(60)
+                            }
+                        }
+                        tryAwaitRelease()
+                        job.cancel()
+                    }
+                    end()
+                })
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(glyph, fontSize = 18.sp, color = Color.White)
+    }
+}
+
+/**
+ * Panel transformasi overlay: tombol geser (kiri/kanan/atas/bawah), perbesar/perkecil, putar.
+ * Gestur yang sama juga bisa dilakukan langsung di pratinjau (geser 1 jari, cubit/putar 2 jari).
+ */
+@Composable
+private fun TransformPanel(st: EditorState, o: Overlay) {
+    val move = 0.02f
+    val zoomStep = 1.04f
+    val rotStep = 3f
+    val done = { st.endLive() }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Geser", fontSize = 12.sp, modifier = Modifier.width(42.dp))
+            RepeatButton("◀", { st.transformOverlay(o.id, panX = -move) }, done)
+            RepeatButton("▶", { st.transformOverlay(o.id, panX = move) }, done)
+            RepeatButton("▲", { st.transformOverlay(o.id, panY = -move) }, done)
+            RepeatButton("▼", { st.transformOverlay(o.id, panY = move) }, done)
+            Spacer(Modifier.weight(1f))
+            RepeatButton("−", { st.transformOverlay(o.id, zoom = 1f / zoomStep) }, done)
+            RepeatButton("+", { st.transformOverlay(o.id, zoom = zoomStep) }, done)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Putar", fontSize = 12.sp, modifier = Modifier.width(42.dp))
+            RepeatButton("⟲", { st.transformOverlay(o.id, rotate = -rotStep) }, done)
+            RepeatButton("⟳", { st.transformOverlay(o.id, rotate = rotStep) }, done)
+            Text("${o.rotation.roundToInt()}°", fontSize = 12.sp, modifier = Modifier.width(44.dp), textAlign = TextAlign.Center)
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = { st.updateOverlay(o.id) { it.copy(x = 0f, y = 0f, rotation = 0f) } }) {
+                Text("Atur ulang", fontSize = 12.sp)
+            }
         }
     }
 }

@@ -133,6 +133,24 @@ class EditorState {
         if (live) liveEdit(g) else edit(g)
     }
 
+    /**
+     * Transformasi berkelanjutan untuk overlay: geser (pecahan setengah bingkai), skala (pengali), putar (derajat).
+     * Dipakai gestur cubit di pratinjau dan tombol geser; satu gestur = satu entri undo.
+     */
+    fun transformOverlay(id: Long, panX: Float = 0f, panY: Float = 0f, zoom: Float = 1f, rotate: Float = 0f) {
+        updateOverlay(id, live = true) { o ->
+            val minS = if (o.kind == OverlayKind.TEXT) 20f else 0.05f
+            val maxS = if (o.kind == OverlayKind.TEXT) 400f else 3f
+            val rot = (((o.rotation + rotate + 180f) % 360f) + 360f) % 360f - 180f
+            o.copy(
+                x = (o.x + panX).coerceIn(-1f, 1f),
+                y = (o.y + panY).coerceIn(-1f, 1f),
+                size = (o.size * zoom).coerceIn(minS, maxS),
+                rotation = rot,
+            )
+        }
+    }
+
     fun deleteOverlay(id: Long) {
         edit { it.copy(overlays = it.overlays.filter { o -> o.id != id }) }
     }
