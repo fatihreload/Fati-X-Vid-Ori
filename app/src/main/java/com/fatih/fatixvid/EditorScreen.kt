@@ -102,6 +102,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
@@ -537,7 +538,7 @@ fun EditorScreen() {
                             },
                         )
                         project.overlays.filter { it.kind == OverlayKind.VIDEO }.forEach { ov ->
-                            key(ov.id) { OverlayVideoView(ov, st, isPlaying, maxWidth, maxHeight) }
+                            key(ov.id) { OverlayVideoView(ov, st, maxWidth, maxHeight) }
                         }
                         Canvas(Modifier.fillMaxSize()) {
                             val w = size.width.toInt()
@@ -579,6 +580,14 @@ fun EditorScreen() {
                 }
                 GlyphButton(if (isPlaying) "❚❚" else "▶", enabled = project.clips.isNotEmpty(), size = 24.sp) { togglePlay() }
                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                    GlyphButton(
+                        "🗑",
+                        enabled = st.selectedOverlayId != null || st.selectedClipId != null,
+                    ) {
+                        val oid = st.selectedOverlayId
+                        val cid = st.selectedClipId
+                        if (oid != null) st.deleteOverlay(oid) else if (cid != null) st.deleteClip(cid)
+                    }
                     GlyphButton("↶", enabled = st.canUndo) { pausePlayback(); st.undo() }
                     GlyphButton("↷", enabled = st.canRedo) { pausePlayback(); st.redo() }
                 }
@@ -741,12 +750,12 @@ fun EditorScreen() {
                                         pausePlayback()
                                         if (!st.splitAtPlayhead()) notify("Posisi terlalu dekat dengan tepi klip")
                                     }
+                                    ToolItem("✕", "Hapus", has) { clipTarget?.let { st.deleteClip(it.id) } }
                                     ToolItem("⏩", "Kecepatan", has, panel == ToolPanel.SPEED) { panel = ToolPanel.SPEED }
                                     ToolItem("🔊", "Volume", has, panel == ToolPanel.VOLUME) { panel = ToolPanel.VOLUME }
                                     ToolItem("⟳", "Putar", has) { clipTarget?.let { c -> st.updateClip(c.id) { it.copy(rotation = (it.rotation + 90) % 360) } } }
                                     ToolItem("⇋", "Cermin", has) { clipTarget?.let { c -> st.updateClip(c.id) { it.copy(flipH = !it.flipH) } } }
                                     ToolItem("❐", "Duplikat", has) { clipTarget?.let { st.duplicateClip(it.id) } }
-                                    ToolItem("✕", "Hapus", has) { clipTarget?.let { st.deleteClip(it.id) } }
                                 }
                                 ToolMenu.AUDIO -> {
                                     val hasMusic = project.music != null
@@ -765,20 +774,20 @@ fun EditorScreen() {
                                     val isText = selOv?.kind == OverlayKind.TEXT
                                     ToolItem("‹", "Kembali") { menu = ToolMenu.ROOT; panel = null }
                                     ToolItem("T", "Tambah teks") { addText() }
+                                    ToolItem("✕", "Hapus", isText) { selOv?.let { st.deleteOverlay(it.id) } }
                                     ToolItem("✎", "Ubah", isText) { selOv?.let { textDialog = TextDialog(it.id, it.text) } }
                                     ToolItem("Aa", "Gaya", isText, panel == ToolPanel.TEXTSTYLE) { panel = ToolPanel.TEXTSTYLE }
                                     ToolItem("⏱", "Durasi", isText, panel == ToolPanel.DURATION) { panel = ToolPanel.DURATION }
                                     ToolItem("❐", "Duplikat", isText) { selOv?.let { st.duplicateOverlay(it.id) } }
-                                    ToolItem("✕", "Hapus", isText) { selOv?.let { st.deleteOverlay(it.id) } }
                                 }
                                 ToolMenu.OVERLAY -> {
                                     val isImg = selOv != null && selOv.kind != OverlayKind.TEXT
                                     ToolItem("‹", "Kembali") { menu = ToolMenu.ROOT; panel = null }
                                     ToolItem("▣", "Tambah overlay") { pickOverlay() }
+                                    ToolItem("✕", "Hapus", isImg) { selOv?.let { st.deleteOverlay(it.id) } }
                                     ToolItem("⤡", "Ukuran", isImg, panel == ToolPanel.IMGSIZE) { panel = ToolPanel.IMGSIZE }
                                     ToolItem("⏱", "Durasi", isImg, panel == ToolPanel.DURATION) { panel = ToolPanel.DURATION }
                                     ToolItem("❐", "Duplikat", isImg) { selOv?.let { st.duplicateOverlay(it.id) } }
-                                    ToolItem("✕", "Hapus", isImg) { selOv?.let { st.deleteOverlay(it.id) } }
                                 }
                                 else -> Unit
                             }
@@ -968,58 +977,70 @@ private fun LabeledSlider(
     }
 }
 
-/** Pratinjau overlay video: pemutar kecil tanpa suara yang disinkronkan dengan kepala putar. */
+/**
+ * Pratinjau overlay video tanpa pemutar/decoder kedua (hemat memori): frame diambil sekali dalam
+ * resolusi kecil lalu ditampilkan mengikuti kepala putar. Hasil ekspor tetap video penuh.
+ */
 @Composable
-private fun OverlayVideoView(o: Overlay, st: EditorState, isPlaying: Boolean, frameW: Dp, frameH: Dp) {
+private fun OverlayVideoView(o: Overlay, st: EditorState, frameW: Dp, frameH: Dp) {
     val context = LocalContext.current
-    val uri = o.imageUri
-    val player = remember(o.id) {
-        ExoPlayer.Builder(context).build().apply {
-            volume = 0f
-            repeatMode = Player.REPEAT_MODE_ALL
-            if (uri != null) {
-                setMediaItem(MediaItem.fromUri(uri))
-                prepare()
-            }
-            playWhenReady = false
-        }
-    }
-    DisposableEffect(o.id) { onDispose { player.release() } }
-    var visible by remember(o.id) { mutableStateOf(false) }
+    var frames by remember(o.id) { mutableStateOf<List<ImageBitmap>>(emptyList()) }
     val src = o.sourceMs.coerceAtLeast(1L)
+    val interval = maxOf(300L, src / 30L)
 
-    LaunchedEffect(o.id, o.startMs, o.durationMs, isPlaying) {
-        snapshotFlow { st.timeMs }.collect { t ->
-            val active = t >= o.startMs && t < o.startMs + o.durationMs
-            visible = active
-            val pos = (t - o.startMs).coerceAtLeast(0L) % src
-            if (!active) {
-                if (player.playWhenReady) player.pause()
-            } else if (isPlaying) {
-                if (!player.playWhenReady) {
-                    player.seekTo(pos)
-                    player.play()
+    LaunchedEffect(o.id) {
+        val uri = o.imageUri ?: return@LaunchedEffect
+        withContext(Dispatchers.IO) {
+            val r = MediaMetadataRetriever()
+            try {
+                r.setDataSource(context, uri)
+                val tw = 200
+                val th = (tw / o.aspect.coerceAtLeast(0.01f)).toInt().coerceIn(32, 400)
+                val out = ArrayList<ImageBitmap>()
+                var t = 0L
+                while (t < src) {
+                    ensureActive()
+                    val b = try {
+                        r.getScaledFrameAtTime(t * 1000L, MediaMetadataRetriever.OPTION_CLOSEST, tw, th)
+                    } catch (e: Exception) {
+                        null
+                    }
+                    if (b != null) out.add(b.asImageBitmap()) else if (out.isNotEmpty()) out.add(out.last())
+                    if (out.size == 1) {
+                        val first = out.toList()
+                        withContext(Dispatchers.Main) { frames = first }
+                    }
+                    t += interval
                 }
-            } else {
-                if (player.playWhenReady) player.pause()
-                player.seekTo(pos)
+                val all = out.toList()
+                withContext(Dispatchers.Main) { frames = all }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // abaikan: hanya pratinjau
+            } finally {
+                try {
+                    r.release()
+                } catch (e: Exception) {
+                    // abaikan
+                }
             }
         }
     }
 
-    val wDp = frameW * o.size
-    val hDp = wDp / o.aspect.coerceAtLeast(0.01f)
-    AndroidView(
-        modifier = Modifier
-            .offset(x = frameW * (1f + o.x) / 2f - wDp / 2f, y = frameH * (1f + o.y) / 2f - hDp / 2f)
-            .requiredSize(wDp, hDp)
-            .graphicsLayer { alpha = if (visible) 1f else 0f },
-        factory = { ctx ->
-            (LayoutInflater.from(ctx).inflate(R.layout.player_texture, null) as PlayerView).apply {
-                this.player = player
-                useController = false
-                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-            }
-        },
-    )
+    val t = st.timeMs
+    val active = t >= o.startMs && t < o.startMs + o.durationMs
+    if (active && frames.isNotEmpty()) {
+        val idx = (((t - o.startMs).coerceAtLeast(0L) % src) / interval).toInt().coerceIn(0, frames.lastIndex)
+        val wDp = frameW * o.size
+        val hDp = wDp / o.aspect.coerceAtLeast(0.01f)
+        Image(
+            bitmap = frames[idx],
+            contentDescription = null,
+            contentScale = ContentScale.FillBounds,
+            modifier = Modifier
+                .offset(x = frameW * (1f + o.x) / 2f - wDp / 2f, y = frameH * (1f + o.y) / 2f - hDp / 2f)
+                .size(wDp, hDp),
+        )
+    }
 }
