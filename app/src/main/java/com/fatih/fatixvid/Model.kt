@@ -49,6 +49,7 @@ data class Clip(
     val tint: Float = 0f,         // -1..1 (hijau..magenta)
     val fade: Float = 0f,         // 0..1
     val vignette: Float = 0f,     // 0..1
+    val fx: ClipFx = ClipFx.NONE, // effect animasi (menu Effect)
 ) {
     val durationMs: Long get() = ((trimEndMs - trimStartMs) / speed).toLong().coerceAtLeast(1L)
     val displayAspect: Float

@@ -218,6 +218,7 @@ object Exporter {
         if (c.needsLut()) l += SingleColorLut.createFromCube(buildLutCube(c))
         // Pertajam / kejernihan / vinyet lewat shader khusus
         if (c.needsSpatial()) l += SpatialAdjustEffect(c.sharpen, c.clarity, c.vignette)
+        if (c.fx != ClipFx.NONE) l += ClipFxEffect(c.fx)
         return l
     }
 

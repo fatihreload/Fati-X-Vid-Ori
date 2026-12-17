@@ -10,9 +10,9 @@ import androidx.media3.ui.PlayerView
  * Pratinjau filter/penyesuaian memakai ColorMatrix pada TextureView (tanpa pipeline efek GL pemutar),
  * sehingga ukuran pratinjau tetap benar saat tata letak berubah. Hasil ekspor memakai efek Media3.
  */
-fun applyPreviewFilter(pv: PlayerView, c: Clip?) {
+fun applyPreviewFilter(pv: PlayerView, c: Clip?, f: FxFrame = FxFrame()) {
     val tv = pv.videoSurfaceView as? TextureView ?: return
-    val m = if (c == null) null else previewColorMatrix(c)
+    val m = if (c == null) null else previewColorMatrix(c, f)
     if (m == null) {
         tv.setLayerPaint(null)
     } else {
@@ -20,7 +20,7 @@ fun applyPreviewFilter(pv: PlayerView, c: Clip?) {
     }
 }
 
-private fun previewColorMatrix(c: Clip): ColorMatrix? {
+private fun previewColorMatrix(c: Clip, f: FxFrame): ColorMatrix? {
     val m = ColorMatrix()
     var any = false
     fun cat(o: ColorMatrix) {
@@ -124,5 +124,25 @@ private fun previewColorMatrix(c: Clip): ColorMatrix? {
             )
         )
     }
+    if (hasFxColor(f)) cat(fxColorMatrix(f))
     return if (any) m else null
+}
+
+fun hasFxColor(f: FxFrame): Boolean = f.sat != 1f || f.r != 1f || f.g != 1f || f.b != 1f || f.white != 0f
+
+fun fxColorMatrix(f: FxFrame): ColorMatrix {
+    val m = ColorMatrix().apply { setSaturation(f.sat) }
+    val k = 1f - f.white
+    val o = f.white * 255f
+    m.postConcat(
+        ColorMatrix(
+            floatArrayOf(
+                f.r * k, 0f, 0f, 0f, o,
+                0f, f.g * k, 0f, 0f, o,
+                0f, 0f, f.b * k, 0f, o,
+                0f, 0f, 0f, 1f, 0f,
+            )
+        )
+    )
+    return m
 }

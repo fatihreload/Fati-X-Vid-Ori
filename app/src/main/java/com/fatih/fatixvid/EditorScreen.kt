@@ -119,7 +119,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
-enum class ToolMenu { ROOT, EDIT, AUDIO, TEXT, OVERLAY, ADJUST, FILTER, RATIO }
+enum class ToolMenu { ROOT, EDIT, AUDIO, TEXT, OVERLAY, ADJUST, FILTER, RATIO, EFFECT }
 enum class ToolPanel { SPEED, VOLUME, MUSICVOL, TEXTSTYLE, IMGSIZE, DURATION, TRANSFORM }
 
 // Tinggi slot panel dibuat tetap supaya pratinjau tidak mengecil/menutup saat panel dibuka-tutup.
@@ -548,29 +548,50 @@ fun EditorScreen() {
                         val pvRot = pvClip?.rotation ?: 0
                         val pvFlip = pvClip?.flipH ?: false
                         val pvSwap = pvRot == 90 || pvRot == 270
-                        AndroidView(
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .requiredSize(
-                                    if (pvSwap) maxHeight else maxWidth,
-                                    if (pvSwap) maxWidth else maxHeight,
-                                )
+                        // Waktu lokal klip untuk effect animasi
+                        fun fxNow(): FxFrame {
+                            val c = pvClip ?: return FxFrame()
+                            val local = (st.timeMs - project.offsetOf(curIndex)).coerceAtLeast(0L)
+                            return c.fx.frame(local / 1000f)
+                        }
+                        val frameW = maxWidth
+                        val frameH = maxHeight
+                        Box(
+                            Modifier
+                                .fillMaxSize()
                                 .graphicsLayer {
-                                    rotationZ = pvRot.toFloat()
-                                    scaleX = if (pvFlip) -1f else 1f
-                                },
-                            factory = { ctx ->
-                                (LayoutInflater.from(ctx).inflate(R.layout.player_texture, null) as PlayerView).apply {
-                                    this.player = player
-                                    useController = false
+                                    val f = fxNow()
+                                    scaleX = f.scale
+                                    scaleY = f.scale
+                                    translationX = f.tx * size.width
+                                    translationY = f.ty * size.height
+                                    rotationZ = f.rot
                                 }
-                            },
-                            update = {
-                                it.resizeMode = if (original) AspectRatioFrameLayout.RESIZE_MODE_FIT
-                                else AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                                applyPreviewFilter(it, pvClip)
-                            },
-                        )
+                        ) {
+                            AndroidView(
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .requiredSize(
+                                        if (pvSwap) frameH else frameW,
+                                        if (pvSwap) frameW else frameH,
+                                    )
+                                    .graphicsLayer {
+                                        rotationZ = pvRot.toFloat()
+                                        scaleX = if (pvFlip) -1f else 1f
+                                    },
+                                factory = { ctx ->
+                                    (LayoutInflater.from(ctx).inflate(R.layout.player_texture, null) as PlayerView).apply {
+                                        this.player = player
+                                        useController = false
+                                    }
+                                },
+                                update = {
+                                    it.resizeMode = if (original) AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                    else AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                                    applyPreviewFilter(it, pvClip, fxNow())
+                                },
+                            )
+                        }
                         val vig = pvClip?.vignette ?: 0f
                         if (vig > 0f) {
                             Canvas(Modifier.fillMaxSize()) {
@@ -656,6 +677,13 @@ fun EditorScreen() {
             if (!fullscreen && menu == ToolMenu.ADJUST) {
                 // Menu Sesuaikan: menggantikan timeline + toolbar (tinggi sama) agar pratinjau tidak berubah
                 AdjustPanel(clip = clipTarget, st = st, onClose = { menu = ToolMenu.ROOT; panel = null })
+            } else if (!fullscreen && menu == ToolMenu.EFFECT) {
+                EffectPanel(
+                    clip = clipTarget,
+                    thumb = clipTarget?.let { thumbs[it.uri.toString()]?.firstOrNull() },
+                    st = st,
+                    onClose = { menu = ToolMenu.ROOT; panel = null },
+                )
             } else if (!fullscreen) {
                 Timeline(
                     st = st,
@@ -811,6 +839,7 @@ fun EditorScreen() {
                                     ToolItem("☼", "Sesuaikan") { menu = ToolMenu.ADJUST }
                                     ToolItem("▣", "Overlay") { menu = ToolMenu.OVERLAY }
                                     ToolItem("◐", "Filter") { menu = ToolMenu.FILTER }
+                                    ToolItem("✦", "Effect") { menu = ToolMenu.EFFECT }
                                     ToolItem("▭", "Rasio") { menu = ToolMenu.RATIO }
                                 }
                                 ToolMenu.EDIT -> {
