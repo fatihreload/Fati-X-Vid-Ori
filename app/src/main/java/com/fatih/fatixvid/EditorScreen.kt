@@ -876,11 +876,13 @@ fun EditorScreen() {
                                     ToolItem("✂", "Edit") { menu = ToolMenu.EDIT }
                                     ToolItem(
                                         "🗑", "Hapus",
-                                        enabled = st.selectedOverlayId != null || st.selectedClipId != null,
+                                        enabled = st.selectedOverlayId != null || st.selectedClipId != null || st.musicActive,
                                     ) {
                                         val oid = st.selectedOverlayId
                                         val cid = st.selectedClipId
-                                        if (oid != null) st.deleteOverlay(oid) else if (cid != null) st.deleteClip(cid)
+                                        if (oid != null) st.deleteOverlay(oid)
+                                        else if (cid != null) st.deleteClip(cid)
+                                        else if (st.musicActive) st.deleteMusic()
                                     }
                                     ToolItem("♪", "Audio") { menu = ToolMenu.AUDIO }
                                     ToolItem("T", "Teks") { menu = ToolMenu.TEXT }
@@ -910,7 +912,7 @@ fun EditorScreen() {
                                     ToolItem("‹", "Kembali") { menu = ToolMenu.ROOT; panel = null }
                                     ToolItem("♪", "Musik") { pickAudio() }
                                     ToolItem("🔊", "Volume musik", hasMusic, panel == ToolPanel.MUSICVOL) { panel = ToolPanel.MUSICVOL }
-                                    ToolItem("✕", "Hapus musik", hasMusic) { st.edit { it.copy(music = null) } }
+                                    ToolItem("✕", "Hapus musik", hasMusic) { st.deleteMusic() }
                                     ToolItem("🔇", "Bisukan video", project.clips.isNotEmpty()) {
                                         st.edit { pr ->
                                             val mute = pr.clips.any { it.volume > 0f }

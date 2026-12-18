@@ -173,17 +173,6 @@ fun Timeline(
                                     )
                                 }
                             }
-                            Box(
-                                Modifier
-                                    .padding(start = 8.dp)
-                                    .size(40.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(Color.White)
-                                    .clickable(onClick = onAddVideo),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text("+", color = Color.Black, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                            }
                         }
                         // Jalur overlay: banyak layer (teks, gambar, video)
                         OverlayArea(st, laneCount, totalDp, trackBg, onAddImage)
@@ -212,7 +201,9 @@ fun Timeline(
                                         .width((minOf(m.durationMs, p.totalMs) * DP_PER_MS).dp)
                                         .fillMaxHeight()
                                         .clip(RoundedCornerShape(6.dp))
-                                        .background(Color(0xFF1E8E7E)),
+                                        .background(Color(0xFF1E8E7E))
+                                        .border(2.dp, if (st.musicActive) Color.White else Color.Transparent, RoundedCornerShape(6.dp))
+                                        .clickable { st.selectMusic() },
                                     contentAlignment = Alignment.CenterStart,
                                 ) {
                                     Text(
@@ -225,6 +216,25 @@ fun Timeline(
                                 }
                             }
                         }
+                    }
+                }
+                // Tombol tambah video: menempel di tepi kanan area timeline, tidak ikut durasi video / gulir horizontal
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = RULER_H + 5.dp, end = 6.dp)
+                        .height(VIDEO_H),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.White)
+                            .clickable(onClick = onAddVideo),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("+", color = Color.Black, fontSize = 26.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }

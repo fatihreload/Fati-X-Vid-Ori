@@ -14,6 +14,22 @@ class EditorState {
         private set
     var selectedClipId by mutableStateOf<Long?>(null)
     var selectedOverlayId by mutableStateOf<Long?>(null)
+    var musicSelected by mutableStateOf(false)
+
+    /** Musik latar sedang dipilih (hanya bila klip/overlay tidak dipilih). */
+    val musicActive: Boolean
+        get() = musicSelected && project.music != null && selectedClipId == null && selectedOverlayId == null
+
+    fun selectMusic() {
+        selectedClipId = null
+        selectedOverlayId = null
+        musicSelected = true
+    }
+
+    fun deleteMusic() {
+        edit { it.copy(music = null) }
+        musicSelected = false
+    }
     var timeMs by mutableLongStateOf(0L)
     var canUndo by mutableStateOf(false)
         private set
