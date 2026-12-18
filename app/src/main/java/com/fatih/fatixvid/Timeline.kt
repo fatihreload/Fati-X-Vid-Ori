@@ -31,6 +31,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.unit.Dp
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -62,6 +64,9 @@ private const val TILE_DP = 52f
 
 val TIMELINE_HEIGHT = 196.dp
 
+/** Tinggi timeline saat panel Effect terbuka (timeline tetap terlihat di atas pemilih efek). */
+val EFFECT_TIMELINE_H = 120.dp
+
 fun fmtTime(ms: Long): String {
     val t = (ms / 1000).coerceAtLeast(0)
     return "%02d:%02d".format(t / 60, t % 60)
@@ -77,6 +82,7 @@ fun Timeline(
     onAddText: () -> Unit,
     onAddImage: () -> Unit,
     onToggleMute: () -> Unit,
+    height: Dp = TIMELINE_HEIGHT,
 ) {
     val density = LocalDensity.current
     var areaPx by remember { mutableIntStateOf(0) }
@@ -91,10 +97,17 @@ fun Timeline(
     val laneCount = minOf(maxLayer + 2, MAX_LAYERS)
     val vScroll = rememberScrollState()
 
+    // Saat timeline diperpendek, gulung otomatis agar jalur overlay yang dipilih terlihat
+    LaunchedEffect(st.selectedOverlayId, laneCount, height) {
+        val sel = p.overlays.firstOrNull { it.id == st.selectedOverlayId } ?: return@LaunchedEffect
+        val topDp = RULER_H.value + VIDEO_H.value + 5f + sel.layer * LANE_PITCH.value
+        vScroll.animateScrollTo(with(density) { (topDp - 24f).coerceAtLeast(0f).dp.roundToPx() })
+    }
+
     Box(
         Modifier
             .fillMaxWidth()
-            .height(TIMELINE_HEIGHT)
+            .height(height)
             .background(Color(0xFF121214))
     ) {
         Row(

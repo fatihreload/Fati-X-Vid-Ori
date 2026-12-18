@@ -148,7 +148,7 @@ fun EditorScreen() {
     var curIndex by remember { mutableIntStateOf(0) }
     var menu by remember { mutableStateOf(ToolMenu.ROOT) }
     var panel by remember { mutableStateOf<ToolPanel?>(null) }
-    var fxStartMode by remember { mutableStateOf(0) } // mode awal panel Effect: 0 video utama, 1 layer, 2 objek terpilih
+    var fxStartMode by remember { mutableStateOf(1) } // mode awal panel Effect: 0 video utama, 1 layer baru, 2 objek terpilih, 3 layer + ganti yang terpilih
     var fullscreen by remember { mutableStateOf(false) }
     var textDialog by remember { mutableStateOf<TextDialog?>(null) }
     var showExport by remember { mutableStateOf(false) }
@@ -723,24 +723,6 @@ fun EditorScreen() {
                     onOpenAdjust = { menu = ToolMenu.ADJUST },
                     onClose = { menu = ToolMenu.ROOT; panel = null },
                 )
-            } else if (!fullscreen && menu == ToolMenu.EFFECT) {
-                EffectPanel(
-                    clip = clipTarget,
-                    thumb = clipTarget?.let { thumbs[it.uri.toString()]?.firstOrNull() },
-                    st = st,
-                    startMode = fxStartMode,
-                    onClose = {
-                        // Kembali ke alat yang relevan: layer efek -> alat layer efek; teks/overlay -> menunya
-                        val sel = st.project.overlays.firstOrNull { it.id == st.selectedOverlayId }
-                        menu = when {
-                            sel == null -> ToolMenu.ROOT
-                            sel.kind == OverlayKind.EFFECT -> ToolMenu.FXLAYER
-                            fxStartMode == 2 -> if (sel.kind == OverlayKind.TEXT) ToolMenu.TEXT else ToolMenu.OVERLAY
-                            else -> ToolMenu.ROOT
-                        }
-                        panel = null
-                    },
-                )
             } else if (!fullscreen) {
                 Timeline(
                     st = st,
@@ -756,7 +738,29 @@ fun EditorScreen() {
                             pr.copy(clips = pr.clips.map { it.copy(volume = if (mute) 0f else 1f) })
                         }
                     },
+                    height = if (menu == ToolMenu.EFFECT) EFFECT_TIMELINE_H else TIMELINE_HEIGHT,
                 )
+
+                if (menu == ToolMenu.EFFECT) {
+                    // Timeline tetap terlihat: batang efek bisa langsung digeser / dipangkas di atas
+                    EffectPanel(
+                        clip = clipTarget,
+                        thumb = clipTarget?.let { thumbs[it.uri.toString()]?.firstOrNull() },
+                        st = st,
+                        startMode = fxStartMode,
+                        onClose = {
+                            // Kembali ke alat yang relevan: layer efek -> alat layer efek; teks/overlay -> menunya
+                            val sel = st.project.overlays.firstOrNull { it.id == st.selectedOverlayId }
+                            menu = when {
+                                sel == null -> ToolMenu.ROOT
+                                sel.kind == OverlayKind.EFFECT -> ToolMenu.FXLAYER
+                                fxStartMode == 2 -> if (sel.kind == OverlayKind.TEXT) ToolMenu.TEXT else ToolMenu.OVERLAY
+                                else -> ToolMenu.ROOT
+                            }
+                            panel = null
+                        },
+                    )
+                } else {
 
                 // ----- Panel & toolbar -----
                 // Slot tetap: tinggi tidak berubah saat panel dibuka/ditutup, jadi pratinjau stabil.
@@ -883,7 +887,7 @@ fun EditorScreen() {
                                     ToolItem("☼", "Sesuaikan") { menu = ToolMenu.ADJUST }
                                     ToolItem("▣", "Overlay") { menu = ToolMenu.OVERLAY }
                                     ToolItem("◐", "Filter") { menu = ToolMenu.FILTER }
-                                    ToolItem("✦", "Effect") { fxStartMode = 0; menu = ToolMenu.EFFECT }
+                                    ToolItem("✦", "Effect") { fxStartMode = 1; panel = null; menu = ToolMenu.EFFECT }
                                     ToolItem("▭", "Rasio") { menu = ToolMenu.RATIO }
                                 }
                                 ToolMenu.EDIT -> {
@@ -926,7 +930,7 @@ fun EditorScreen() {
                                     ToolItem("✎", "Ubah", isText) { selOv?.let { textDialog = TextDialog(it.id, it.text) } }
                                     ToolItem("Aa", "Gaya", isText, panel == ToolPanel.TEXTSTYLE) { panel = ToolPanel.TEXTSTYLE }
                                     ToolItem("⏱", "Durasi", isText, panel == ToolPanel.DURATION) { panel = ToolPanel.DURATION }
-                                    ToolItem("✦", "Efek", isText) { fxStartMode = 2; menu = ToolMenu.EFFECT }
+                                    ToolItem("✦", "Efek", isText) { fxStartMode = 2; panel = null; menu = ToolMenu.EFFECT }
                                     ToolItem("❐", "Duplikat", isText) { selOv?.let { st.duplicateOverlay(it.id) } }
                                 }
                                 ToolMenu.OVERLAY -> {
@@ -940,13 +944,13 @@ fun EditorScreen() {
                                     ToolItem("✥", "Posisi", isImg, panel == ToolPanel.TRANSFORM) { panel = ToolPanel.TRANSFORM }
                                     ToolItem("⤡", "Ukuran", isImg, panel == ToolPanel.IMGSIZE) { panel = ToolPanel.IMGSIZE }
                                     ToolItem("⏱", "Durasi", isImg, panel == ToolPanel.DURATION) { panel = ToolPanel.DURATION }
-                                    ToolItem("✦", "Efek", isImg) { fxStartMode = 2; menu = ToolMenu.EFFECT }
+                                    ToolItem("✦", "Efek", isImg) { fxStartMode = 2; panel = null; menu = ToolMenu.EFFECT }
                                     ToolItem("❐", "Duplikat", isImg) { selOv?.let { st.duplicateOverlay(it.id) } }
                                 }
                                 ToolMenu.FXLAYER -> {
                                     val isFx = selOv?.kind == OverlayKind.EFFECT
                                     ToolItem("‹", "Kembali") { menu = ToolMenu.ROOT; panel = null }
-                                    ToolItem("✦", "Ganti efek", isFx) { fxStartMode = 1; menu = ToolMenu.EFFECT }
+                                    ToolItem("✦", "Ganti efek", isFx) { fxStartMode = 3; panel = null; menu = ToolMenu.EFFECT }
                                     ToolItem("✕", "Hapus", isFx) {
                                         selOv?.let { st.deleteOverlay(it.id) }
                                         menu = ToolMenu.ROOT
@@ -963,6 +967,7 @@ fun EditorScreen() {
                                 }
                             }
                         }
+                }
             }
         }
     }
