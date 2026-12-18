@@ -6,7 +6,8 @@ Editor video Android (Kotlin + Jetpack Compose + Media3) dengan tampilan bergaya
 - Timeline multi-klip dengan thumbnail, kepala putar tetap, geser untuk mencari posisi
 - Potong dengan menyeret pegangan di tepi klip, Bagi di posisi kepala putar
 - Kecepatan 0.25x - 4x, volume klip, putar 90 derajat, cermin, duplikat, hapus
-- Trek audio: tambah musik dari berkas, atur volume
+- Trek audio: tambah beberapa audio dari berkas, **Bagi** di posisi kepala putar, **potong** dengan menyeret pegangan di tepi potongan (pilih potongan dulu), hapus, atur volume per potongan. Potongan diputar berurutan dari detik 0 seperti trek video utama
+- **Chroma Key** untuk overlay gambar/video (Overlay > pilih overlay > Chroma Key): tombol **Otomatis** (mendeteksi layar hijau/biru dominan di bingkai), preset **Hijau** dan **Biru**, **Pipet** (ketuk warna latar langsung di pratinjau), slider Kemiripan, Tepi halus, dan Kurangi pantulan (spill). Letakkan video layar hijau/biru sebagai overlay di atas video latar. Pratinjau video langsung di Android 13+ (shader AGSL); di Android lebih lama tampil saat dijeda. Ekspor memakai rumus yang sama (Cb/Cr) pada semua versi (ChromaKey.kt)
 - Trek teks: banyak teks dengan warna, ukuran, tebal, durasi; geser di pratinjau untuk memindahkan
 - Trek overlay (gambar/video): potong di timeline (tarik tepi / Bagi ✂), geser kiri-kanan-atas-bawah, perbesar/perkecil, putar; lewat tombol di panel Posisi atau langsung di pratinjau (1 jari geser, 2 jari cubit + putar)
 - Banyak layer overlay seperti CapCut: teks/gambar/video di jalur sendiri, seret atas-bawah untuk pindah layer, seret ke jalur kosong paling bawah untuk membuat layer baru; timeline bisa digulir vertikal

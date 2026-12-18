@@ -12,24 +12,73 @@ const val MIN_CLIP_ZOOM = 0.01f
 class EditorState {
     var project by mutableStateOf(Project())
         private set
-    var selectedClipId by mutableStateOf<Long?>(null)
-    var selectedOverlayId by mutableStateOf<Long?>(null)
-    var musicSelected by mutableStateOf(false)
+    private var selClip by mutableStateOf<Long?>(null)
+    private var selOverlay by mutableStateOf<Long?>(null)
+    var selectedAudioId by mutableStateOf<Long?>(null)
 
-    /** Musik latar sedang dipilih (hanya bila klip/overlay tidak dipilih). */
-    val musicActive: Boolean
-        get() = musicSelected && project.music != null && selectedClipId == null && selectedOverlayId == null
+    // Memilih klip / overlay otomatis membatalkan pilihan audio (dan sebaliknya lewat selectAudio).
+    var selectedClipId: Long?
+        get() = selClip
+        set(v) {
+            selClip = v
+            if (v != null) selectedAudioId = null
+        }
+    var selectedOverlayId: Long?
+        get() = selOverlay
+        set(v) {
+            selOverlay = v
+            if (v != null) selectedAudioId = null
+        }
 
-    fun selectMusic() {
-        selectedClipId = null
-        selectedOverlayId = null
-        musicSelected = true
+    /** Potongan audio yang sedang dipilih (hanya bila klip/overlay tidak dipilih). */
+    val selectedAudio: AudioClip?
+        get() = if (selClip != null || selOverlay != null) null
+        else project.audios.firstOrNull { it.id == selectedAudioId }
+
+    val audioActive: Boolean get() = selectedAudio != null
+
+    fun selectAudio(id: Long?) {
+        selClip = null
+        selOverlay = null
+        selectedAudioId = id
     }
 
-    fun deleteMusic() {
-        edit { it.copy(music = null) }
-        musicSelected = false
+    fun addAudio(a: AudioClip) {
+        edit { it.copy(audios = it.audios + a) }
+        selectAudio(a.id)
     }
+
+    fun deleteAudio(id: Long) {
+        edit { it.copy(audios = it.audios.filter { a -> a.id != id }) }
+        if (selectedAudioId == id) selectedAudioId = null
+    }
+
+    fun updateAudio(id: Long, live: Boolean = false, f: (AudioClip) -> AudioClip) {
+        val g = { p: Project -> p.copy(audios = p.audios.map { if (it.id == id) f(it) else it }) }
+        if (live) liveEdit(g) else edit(g)
+    }
+
+    /** Membagi potongan audio di posisi kepala putar. Mengembalikan false bila terlalu dekat dengan tepi / di luar audio. */
+    fun splitAudioAtPlayhead(): Boolean {
+        var acc = 0L
+        for (a in project.audios) {
+            if (timeMs < acc + a.durationMs) {
+                val local = timeMs - acc
+                if (local < 300L || a.durationMs - local < 300L) return false
+                val cut = a.trimStartMs + local
+                val first = a.copy(trimEndMs = cut)
+                val second = a.copy(id = newId(), trimStartMs = cut)
+                edit { p ->
+                    p.copy(audios = p.audios.flatMap { x -> if (x.id == a.id) listOf(first, second) else listOf(x) })
+                }
+                selectAudio(first.id)
+                return true
+            }
+            acc += a.durationMs
+        }
+        return false
+    }
+
     var timeMs by mutableLongStateOf(0L)
     var canUndo by mutableStateOf(false)
         private set
@@ -58,6 +107,7 @@ class EditorState {
     private fun fixSelection() {
         if (selectedClipId != null && project.clips.none { it.id == selectedClipId }) selectedClipId = null
         if (selectedOverlayId != null && project.overlays.none { it.id == selectedOverlayId }) selectedOverlayId = null
+        if (selectedAudioId != null && project.audios.none { it.id == selectedAudioId }) selectedAudioId = null
         timeMs = timeMs.coerceIn(0L, project.totalMs)
     }
 
@@ -375,12 +425,7 @@ class EditorState {
         addOverlay(copy)
     }
 
-    // ---- Musik & rasio ----
-    fun updateMusic(live: Boolean = false, f: (MusicTrack) -> MusicTrack) {
-        val g = { p: Project -> p.copy(music = p.music?.let(f)) }
-        if (live) liveEdit(g) else edit(g)
-    }
-
+    // ---- Rasio ----
     fun setRatio(r: Ratio) {
         edit { it.copy(ratio = r) }
     }

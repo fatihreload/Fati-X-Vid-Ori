@@ -81,6 +81,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -117,9 +118,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
-enum class ToolMenu { ROOT, EDIT, AUDIO, TEXT, OVERLAY, ADJUST, FILTER, RATIO, EFFECT, FXLAYER }
+enum class ToolMenu { ROOT, EDIT, AUDIO, TEXT, OVERLAY, ADJUST, FILTER, RATIO, EFFECT, FXLAYER, CHROMA }
 enum class ToolPanel { SPEED, VOLUME, MUSICVOL, TEXTSTYLE, IMGSIZE, DURATION, TRANSFORM, CLIPPOS }
 
 // Tinggi slot panel dibuat tetap supaya pratinjau tidak mengecil/menutup saat panel dibuka-tutup.
@@ -143,13 +146,13 @@ fun EditorScreen() {
     val pxPerMs = with(density) { DP_PER_MS.dp.toPx() }
 
     val player = remember { ExoPlayer.Builder(context).setLoadControl(smallLoadControl()).build() }
-    val musicPlayer = remember { ExoPlayer.Builder(context).setLoadControl(smallLoadControl()).build() }
     var isPlaying by remember { mutableStateOf(false) }
     var curIndex by remember { mutableIntStateOf(0) }
     var menu by remember { mutableStateOf(ToolMenu.ROOT) }
     var panel by remember { mutableStateOf<ToolPanel?>(null) }
     var fxStartMode by remember { mutableStateOf(1) } // mode awal panel Effect: 0 video utama, 1 layer baru, 2 objek terpilih, 3 layer + ganti yang terpilih
     var fullscreen by remember { mutableStateOf(false) }
+    var eyedrop by remember { mutableStateOf(false) } // mode pipet warna chroma key di pratinjau
     var textDialog by remember { mutableStateOf<TextDialog?>(null) }
     var showExport by remember { mutableStateOf(false) }
     var exportRes by remember { mutableIntStateOf(720) }
@@ -172,7 +175,6 @@ fun EditorScreen() {
         val maxPos = (c.trimEndMs - c.trimStartMs - 1).coerceAtLeast(0L)
         player.seekTo(idx, (local * c.speed).toLong().coerceIn(0L, maxPos))
         curIndex = idx
-        if (p.music != null) musicPlayer.seekTo(t)
     }
 
     fun applyClip(idx: Int) {
@@ -183,7 +185,6 @@ fun EditorScreen() {
 
     fun pausePlayback() {
         player.pause()
-        musicPlayer.pause()
     }
 
     fun togglePlay() {
@@ -197,10 +198,6 @@ fun EditorScreen() {
             seekTimeline(0L)
         }
         player.play()
-        if (st.project.music != null) {
-            musicPlayer.seekTo(st.timeMs)
-            musicPlayer.play()
-        }
     }
 
     fun newOverlay(kind: OverlayKind, text: String = "", uri: Uri? = null): Overlay {
@@ -217,6 +214,83 @@ fun EditorScreen() {
 
     fun notify(msg: String) {
         scope.launch { snackbar.showSnackbar(msg) }
+    }
+
+    /** Membuka panel Chroma Key; kepala putar dipindah ke dalam overlay agar overlay terlihat di pratinjau. */
+    fun openChroma() {
+        val o = st.project.overlays.firstOrNull { it.id == st.selectedOverlayId } ?: return
+        if (st.timeMs < o.startMs || st.timeMs >= o.startMs + o.durationMs) {
+            st.timeMs = o.startMs
+            seekTimeline(o.startMs)
+        }
+        pausePlayback()
+        panel = null
+        eyedrop = false
+        menu = ToolMenu.CHROMA
+        if (o.kind == OverlayKind.VIDEO && !chromaLivePreviewSupported) {
+            notify("Android di bawah 13: pratinjau chroma key video tampil saat dijeda. Ekspor tetap penuh.")
+        }
+    }
+
+    /** Chroma key otomatis: cari layar hijau/biru dominan di bingkai overlay pada posisi kepala putar. */
+    fun autoChroma(o: Overlay) {
+        scope.launch {
+            val t = st.timeMs.coerceIn(o.startMs, (o.startMs + o.durationMs - 1L).coerceAtLeast(o.startMs))
+            val frame = MediaUtils.overlayFrame(context, o, images, t)
+            if (frame == null) {
+                snackbar.showSnackbar("Bingkai overlay tidak dapat dibaca")
+                return@launch
+            }
+            val det = withContext(Dispatchers.Default) { ChromaProcessor.detect(frame) }
+            if (det == null) {
+                snackbar.showSnackbar("Layar hijau/biru tidak ditemukan. Coba Hijau, Biru, atau Pipet.")
+            } else {
+                st.updateOverlay(o.id) { it.copy(chroma = det.key) }
+                snackbar.showSnackbar(if (det.isGreen) "Layar hijau terdeteksi" else "Layar biru terdeteksi")
+            }
+        }
+    }
+
+    /** Pipet: ambil warna dari bingkai asli overlay di titik yang diketuk pada pratinjau. */
+    fun pickChromaColor(tap: Offset, frameW: Float, frameH: Float) {
+        val o0 = st.project.overlays.firstOrNull { it.id == st.selectedOverlayId } ?: return
+        if (o0.kind != OverlayKind.IMAGE && o0.kind != OverlayKind.VIDEO) return
+        val t = st.timeMs
+        if (t < o0.startMs || t >= o0.startMs + o0.durationMs) {
+            notify("Letakkan kepala putar di dalam overlay")
+            return
+        }
+        val o = o0.at(t)
+        scope.launch {
+            val frame = MediaUtils.overlayFrame(context, o0, images, t)
+            if (frame == null) {
+                snackbar.showSnackbar("Bingkai overlay tidak dapat dibaca")
+                return@launch
+            }
+            val cx = frameW * (1f + o.x) / 2f
+            val cy = frameH * (1f + o.y) / 2f
+            val ow = frameW * o.size
+            val oh = if (o.kind == OverlayKind.VIDEO) ow / o.aspect.coerceAtLeast(0.01f) else ow * frame.height / frame.width
+            // putar balik titik ketukan ke koordinat overlay (tanpa rotasi)
+            val ang = Math.toRadians(-o.rotation.toDouble())
+            val dx = tap.x - cx
+            val dy = tap.y - cy
+            val rx = (dx * cos(ang) - dy * sin(ang)).toFloat()
+            val ry = (dx * sin(ang) + dy * cos(ang)).toFloat()
+            val u = rx / ow + 0.5f
+            val v = ry / oh + 0.5f
+            if (u < 0f || u > 1f || v < 0f || v > 1f) {
+                snackbar.showSnackbar("Ketuk di dalam area overlay")
+                return@launch
+            }
+            val color = withContext(Dispatchers.Default) { ChromaProcessor.sampleColor(frame, u, v) }
+            if (color == null) {
+                snackbar.showSnackbar("Titik itu transparan, coba titik lain")
+            } else {
+                st.updateOverlay(o0.id) { it.copy(chroma = it.chroma.copy(enabled = true, color = color)) }
+                eyedrop = false
+            }
+        }
     }
 
     // ---------- Pemilih berkas ----------
@@ -240,7 +314,7 @@ fun EditorScreen() {
                     snackbar.showSnackbar("Audio tidak dapat dibaca")
                 } else {
                     val name = MediaUtils.displayName(context, uri)
-                    st.edit { pr -> pr.copy(music = MusicTrack(uri, name, d)) }
+                    st.addAudio(AudioClip(st.newId(), uri, name, d))
                 }
             }
         }
@@ -336,7 +410,6 @@ fun EditorScreen() {
 
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_ENDED) {
-                    musicPlayer.pause()
                     st.timeMs = st.project.totalMs
                 }
             }
@@ -345,7 +418,6 @@ fun EditorScreen() {
         onDispose {
             player.removeListener(listener)
             player.release()
-            musicPlayer.release()
         }
     }
 
@@ -382,21 +454,6 @@ fun EditorScreen() {
 
     LaunchedEffect(curIndex, project.clips.getOrNull(curIndex)) {
         applyClip(curIndex)
-    }
-
-    val musicUri = project.music?.uri
-    LaunchedEffect(musicUri) {
-        if (musicUri == null) {
-            musicPlayer.clearMediaItems()
-        } else {
-            musicPlayer.setMediaItem(MediaItem.fromUri(musicUri))
-            musicPlayer.prepare()
-            musicPlayer.playWhenReady = false
-            musicPlayer.seekTo(st.timeMs)
-        }
-    }
-    LaunchedEffect(project.music?.volume) {
-        musicPlayer.volume = (project.music?.volume ?: 1f).coerceIn(0f, 1f)
     }
 
     // Thumbnail & gambar
@@ -469,8 +526,21 @@ fun EditorScreen() {
         panel = ToolPanel.TRANSFORM
     }
 
+    // Pilih potongan audio di timeline -> menu Audio terbuka
+    LaunchedEffect(st.selectedAudio?.id) {
+        if (st.selectedAudio != null && menu != ToolMenu.AUDIO) {
+            menu = ToolMenu.AUDIO
+            panel = null
+        }
+    }
+
     val clipTarget = project.clips.firstOrNull { it.id == st.selectedClipId } ?: project.clips.getOrNull(curIndex)
     val selOv = project.overlays.firstOrNull { it.id == st.selectedOverlayId }
+
+    // Pemutar audio per potongan (tidak menggambar apa pun)
+    project.audios.forEachIndexed { i, a ->
+        key(a.id) { AudioSegmentPlayer(a, project.audioOffsetOf(i), st, isPlaying) }
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -525,7 +595,12 @@ fun EditorScreen() {
                             .aspectRatio(project.aspect)
                             .background(Color.Black)
                             .clipToBounds()
-                            .pointerInput(st.selectedOverlayId, st.selectedClipId) {
+                            .pointerInput(st.selectedOverlayId, st.selectedClipId, eyedrop) {
+                                if (eyedrop) {
+                                    // Mode pipet: ketukan memilih warna, bukan menggeser overlay
+                                    detectTapGestures { off -> pickChromaColor(off, size.width.toFloat(), size.height.toFloat()) }
+                                    return@pointerInput
+                                }
                                 val oid = st.selectedOverlayId
                                 val cid = st.selectedClipId
                                 if (oid == null && cid == null) return@pointerInput
@@ -654,6 +729,15 @@ fun EditorScreen() {
                         project.overlays.filter { it.kind == OverlayKind.VIDEO }.sortedBy { it.layer }.forEach { ov ->
                             key(ov.id) { OverlayVideoView(ov, st, isPlaying, maxWidth, maxHeight) }
                         }
+                        if (eyedrop) {
+                            Box(
+                                Modifier
+                                    .align(Alignment.TopCenter)
+                                    .padding(8.dp)
+                                    .background(Color(0xAA000000), RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                            ) { Text("💧 Ketuk warna latar untuk dipilih", fontSize = 12.sp) }
+                        }
                         Canvas(Modifier.fillMaxSize()) {
                             val w = size.width.toInt()
                             val h = size.height.toInt()
@@ -716,6 +800,15 @@ fun EditorScreen() {
             if (!fullscreen && menu == ToolMenu.ADJUST) {
                 // Menu Sesuaikan: menggantikan timeline + toolbar (tinggi sama) agar pratinjau tidak berubah
                 AdjustPanel(clip = clipTarget, st = st, onClose = { menu = ToolMenu.ROOT; panel = null })
+            } else if (!fullscreen && menu == ToolMenu.CHROMA) {
+                ChromaPanel(
+                    overlay = selOv,
+                    st = st,
+                    eyedropper = eyedrop,
+                    onAuto = { selOv?.let { autoChroma(it) } },
+                    onToggleEyedropper = { eyedrop = !eyedrop },
+                    onClose = { eyedrop = false; menu = ToolMenu.OVERLAY },
+                )
             } else if (!fullscreen && menu == ToolMenu.FILTER) {
                 FilterPanel(
                     clip = clipTarget,
@@ -791,7 +884,7 @@ fun EditorScreen() {
                             val title = when (pn) {
                                 ToolPanel.SPEED -> "Kecepatan"
                                 ToolPanel.VOLUME -> "Volume klip"
-                                ToolPanel.MUSICVOL -> "Volume musik"
+                                ToolPanel.MUSICVOL -> "Volume audio"
                                 ToolPanel.TEXTSTYLE -> "Gaya teks"
                                 ToolPanel.IMGSIZE -> "Ukuran gambar"
                                 ToolPanel.DURATION -> "Durasi"
@@ -818,10 +911,10 @@ fun EditorScreen() {
                                                 { v -> st.updateClip(clipTarget.id, live = true) { it.copy(volume = v) } }, { st.endLive() })
                                     }
                                     ToolPanel.MUSICVOL -> {
-                                        val m = project.music
-                                        if (m == null) Hint("Belum ada musik") else
-                                            LabeledSlider("Volume", "${(m.volume * 100).roundToInt()}%", m.volume, 0f..2f,
-                                                { v -> st.updateMusic(live = true) { it.copy(volume = v) } }, { st.endLive() })
+                                        val a = st.selectedAudio
+                                        if (a == null) Hint("Pilih potongan audio di lini masa") else
+                                            LabeledSlider("Volume", "${(a.volume * 100).roundToInt()}%", a.volume, 0f..2f,
+                                                { v -> st.updateAudio(a.id, live = true) { it.copy(volume = v) } }, { st.endLive() })
                                     }
                                     ToolPanel.TEXTSTYLE -> {
                                         if (selOv == null || selOv.kind != OverlayKind.TEXT) Hint("Pilih teks di lini masa") else {
@@ -876,13 +969,13 @@ fun EditorScreen() {
                                     ToolItem("✂", "Edit") { menu = ToolMenu.EDIT }
                                     ToolItem(
                                         "🗑", "Hapus",
-                                        enabled = st.selectedOverlayId != null || st.selectedClipId != null || st.musicActive,
+                                        enabled = st.selectedOverlayId != null || st.selectedClipId != null || st.audioActive,
                                     ) {
                                         val oid = st.selectedOverlayId
                                         val cid = st.selectedClipId
                                         if (oid != null) st.deleteOverlay(oid)
                                         else if (cid != null) st.deleteClip(cid)
-                                        else if (st.musicActive) st.deleteMusic()
+                                        else st.selectedAudio?.let { st.deleteAudio(it.id) }
                                     }
                                     ToolItem("♪", "Audio") { menu = ToolMenu.AUDIO }
                                     ToolItem("T", "Teks") { menu = ToolMenu.TEXT }
@@ -908,11 +1001,15 @@ fun EditorScreen() {
                                     ToolItem("❐", "Duplikat", has) { clipTarget?.let { st.duplicateClip(it.id) } }
                                 }
                                 ToolMenu.AUDIO -> {
-                                    val hasMusic = project.music != null
+                                    val sa = st.selectedAudio
                                     ToolItem("‹", "Kembali") { menu = ToolMenu.ROOT; panel = null }
-                                    ToolItem("♪", "Musik") { pickAudio() }
-                                    ToolItem("🔊", "Volume musik", hasMusic, panel == ToolPanel.MUSICVOL) { panel = ToolPanel.MUSICVOL }
-                                    ToolItem("✕", "Hapus musik", hasMusic) { st.deleteMusic() }
+                                    ToolItem("♪", "Tambah audio") { pickAudio() }
+                                    ToolItem("✂", "Bagi", project.audios.isNotEmpty()) {
+                                        pausePlayback()
+                                        if (!st.splitAudioAtPlayhead()) notify("Letakkan kepala putar di dalam audio, tidak terlalu dekat tepi")
+                                    }
+                                    ToolItem("✕", "Hapus", sa != null) { sa?.let { st.deleteAudio(it.id) } }
+                                    ToolItem("🔊", "Volume audio", sa != null, panel == ToolPanel.MUSICVOL) { panel = ToolPanel.MUSICVOL }
                                     ToolItem("🔇", "Bisukan video", project.clips.isNotEmpty()) {
                                         st.edit { pr ->
                                             val mute = pr.clips.any { it.volume > 0f }
@@ -945,6 +1042,7 @@ fun EditorScreen() {
                                     }
                                     ToolItem("✥", "Posisi", isImg, panel == ToolPanel.TRANSFORM) { panel = ToolPanel.TRANSFORM }
                                     ToolItem("⤡", "Ukuran", isImg, panel == ToolPanel.IMGSIZE) { panel = ToolPanel.IMGSIZE }
+                                    ToolItem("▨", "Chroma Key", isImg) { openChroma() }
                                     ToolItem("⏱", "Durasi", isImg, panel == ToolPanel.DURATION) { panel = ToolPanel.DURATION }
                                     ToolItem("✦", "Efek", isImg) { fxStartMode = 2; panel = null; menu = ToolMenu.EFFECT }
                                     ToolItem("❐", "Duplikat", isImg) { selOv?.let { st.duplicateOverlay(it.id) } }
@@ -1207,10 +1305,36 @@ private fun OverlayVideoView(o: Overlay, st: EditorState, isPlaying: Boolean, fr
         }
     }
 
+    // Android < 13: tidak ada shader langsung, jadi saat dijeda tampilkan bingkai yang sudah di-chroma-key
+    val needStill = o.chroma.enabled && !chromaLivePreviewSupported && !isPlaying
+    var still by remember(o.id) { mutableStateOf<ImageBitmap?>(null) }
+    if (needStill) {
+        val tNow = st.timeMs
+        LaunchedEffect(o.chroma, o.startMs, o.srcStartMs, tNow) {
+            delay(60)
+            val f = MediaUtils.overlayFrame(context, o, emptyMap(), tNow, 360)
+            still = f?.let { withContext(Dispatchers.Default) { ChromaProcessor.apply(it, o.chroma) }.asImageBitmap() }
+        }
+    }
+    val hideVideo = needStill && still != null
+
     val p = player
     if (p != null) {
         val wDp = frameW * o.size
         val hDp = wDp / o.aspect.coerceAtLeast(0.01f)
+        val placed = Modifier
+            .offset(x = frameW * (1f + o.x) / 2f - wDp / 2f, y = frameH * (1f + o.y) / 2f - hDp / 2f)
+            .requiredSize(wDp, hDp)
+            .graphicsLayer {
+                val f = overlayFxOwn(o, st.timeMs)
+                val a = o.at(st.timeMs) // posisi/ukuran/putar menurut keyframe
+                val sc = if (o.size > 0f) a.size / o.size else 1f
+                rotationZ = a.rotation + f.rot
+                scaleX = sc * f.scale
+                scaleY = sc * f.scale
+                translationX = (a.x - o.x) * frameW.toPx() / 2f + f.tx * frameW.toPx()
+                translationY = (a.y - o.y) * frameH.toPx() / 2f + f.ty * frameH.toPx()
+            }
         key(p) {
           Box(
             Modifier
@@ -1225,19 +1349,7 @@ private fun OverlayVideoView(o: Overlay, st: EditorState, isPlaying: Boolean, fr
                 }
           ) {
             AndroidView(
-                modifier = Modifier
-                    .offset(x = frameW * (1f + o.x) / 2f - wDp / 2f, y = frameH * (1f + o.y) / 2f - hDp / 2f)
-                    .requiredSize(wDp, hDp)
-                    .graphicsLayer {
-                        val f = overlayFxOwn(o, st.timeMs)
-                        val a = o.at(st.timeMs) // posisi/ukuran/putar menurut keyframe
-                        val sc = if (o.size > 0f) a.size / o.size else 1f
-                        rotationZ = a.rotation + f.rot
-                        scaleX = sc * f.scale
-                        scaleY = sc * f.scale
-                        translationX = (a.x - o.x) * frameW.toPx() / 2f + f.tx * frameW.toPx()
-                        translationY = (a.y - o.y) * frameH.toPx() / 2f + f.ty * frameH.toPx()
-                    },
+                modifier = placed.alpha(if (hideVideo) 0f else 1f),
                 factory = { ctx ->
                     (LayoutInflater.from(ctx).inflate(R.layout.player_texture, null) as PlayerView).apply {
                         this.player = p
@@ -1248,13 +1360,72 @@ private fun OverlayVideoView(o: Overlay, st: EditorState, isPlaying: Boolean, fr
                 update = { pv ->
                     val t = st.timeMs
                     applyOverlayTint(pv, combineFx(listOf(overlayFxAll(st.project.overlays, t), overlayFxOwn(o, t))))
+                    applyChromaPreview(pv, o.chroma)
                 },
             )
+            val stillFrame = still
+            if (hideVideo && stillFrame != null) {
+                Image(bitmap = stillFrame, contentDescription = null, contentScale = ContentScale.FillBounds, modifier = placed)
+            }
           }
         }
     }
 }
 
+
+/**
+ * Pemutar pratinjau satu potongan audio. Pemutar dibuat sedikit sebelum potongan dimulai (agar potongan
+ * berikutnya langsung berbunyi saat tiba) dan dilepas begitu potongan selesai.
+ */
+@Composable
+private fun AudioSegmentPlayer(a: AudioClip, startMs: Long, st: EditorState, isPlaying: Boolean) {
+    val context = LocalContext.current
+    var player by remember(a.id) { mutableStateOf<ExoPlayer?>(null) }
+    DisposableEffect(a.id) {
+        onDispose {
+            player?.release()
+            player = null
+        }
+    }
+    LaunchedEffect(a.id, a.uri, startMs, a.trimStartMs, a.trimEndMs, a.volume, isPlaying) {
+        val endMs = startMs + a.durationMs
+        snapshotFlow { st.timeMs }.collect { t ->
+            var p = player
+            if (t < startMs - 1500L || t >= endMs) {
+                if (p != null) {
+                    p.release()
+                    player = null
+                }
+                return@collect
+            }
+            if (p == null) {
+                p = ExoPlayer.Builder(context).setLoadControl(smallLoadControl()).build().apply {
+                    setMediaItem(MediaItem.fromUri(a.uri))
+                    prepare()
+                    playWhenReady = false
+                }
+                player = p
+            }
+            p.volume = a.volume.coerceIn(0f, 1f)
+            if (t < startMs) {
+                // Belum waktunya: tunggu di awal potongan
+                if (p.playWhenReady) p.pause()
+                if (p.currentPosition != a.trimStartMs) p.seekTo(a.trimStartMs)
+                return@collect
+            }
+            val pos = a.trimStartMs + (t - startMs)
+            if (isPlaying) {
+                if (!p.playWhenReady) {
+                    p.seekTo(pos)
+                    p.play()
+                }
+            } else {
+                if (p.playWhenReady) p.pause()
+                p.seekTo(pos)
+            }
+        }
+    }
+}
 
 /** Tombol yang mengulang aksi selama ditahan (geser halus, ukuran, putar). */
 @Composable

@@ -126,7 +126,8 @@ private fun drawOverlayItemUnrotated(
         videoFrames[o.id]?.let { canvas.drawBitmap(it, null, vr, Paint(Paint.FILTER_BITMAP_FLAG)) }
         return vr
     }
-    val bm = images[o.imageUri.toString()] ?: return null
+    val bm0 = images[o.imageUri.toString()] ?: return null
+    val bm = if (o.chroma.enabled) ChromaCache.keyed(o.imageUri.toString(), bm0, o.chroma) else bm0
     val dw = w * o.size
     val dh = dw * bm.height / bm.width
     val rect = RectF(cx - dw / 2f, cy - dh / 2f, cx + dw / 2f, cy + dh / 2f)
@@ -186,7 +187,11 @@ private class TimelineOverlay(
         if (key == cacheKey) return cacheBitmap
         val frames = HashMap<Long, Bitmap>()
         for (o in active) {
-            if (o.kind == OverlayKind.VIDEO) frameFor(o.at(t), t)?.let { frames[o.id] = it }
+            if (o.kind == OverlayKind.VIDEO) {
+                frameFor(o.at(t), t)?.let { f ->
+                    frames[o.id] = if (o.chroma.enabled) ChromaProcessor.apply(f, o.chroma) else f
+                }
+            }
         }
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
@@ -280,20 +285,28 @@ object Exporter {
             }
 
             val sequences = mutableListOf(EditedMediaItemSequence(items))
-            p.music?.let { m ->
-                val musicItem = MediaItem.Builder()
-                    .setUri(m.uri)
-                    .setClippingConfiguration(
-                        MediaItem.ClippingConfiguration.Builder()
-                            .setStartPositionMs(0L)
-                            .setEndPositionMs(minOf(m.durationMs, total))
-                            .build()
-                    )
-                    .build()
-                val edited = EditedMediaItem.Builder(musicItem)
-                    .setEffects(Effects(if (m.volume != 1f) listOf(volumeProcessor(m.volume)) else emptyList(), emptyList()))
-                    .build()
-                sequences += EditedMediaItemSequence(listOf(edited))
+            // Trek audio: potongan-potongan diputar berurutan dari detik 0, dipangkas agar tidak melebihi durasi video
+            if (p.audios.isNotEmpty() && total > 0L) {
+                var remaining = total
+                val audioItems = mutableListOf<EditedMediaItem>()
+                for (a in p.audios) {
+                    if (remaining < 100L) break
+                    val dur = minOf(a.durationMs, remaining)
+                    val audioMedia = MediaItem.Builder()
+                        .setUri(a.uri)
+                        .setClippingConfiguration(
+                            MediaItem.ClippingConfiguration.Builder()
+                                .setStartPositionMs(a.trimStartMs)
+                                .setEndPositionMs(a.trimStartMs + dur)
+                                .build()
+                        )
+                        .build()
+                    audioItems += EditedMediaItem.Builder(audioMedia)
+                        .setEffects(Effects(if (a.volume != 1f) listOf(volumeProcessor(a.volume)) else emptyList(), emptyList()))
+                        .build()
+                    remaining -= dur
+                }
+                if (audioItems.isNotEmpty()) sequences += EditedMediaItemSequence(audioItems)
             }
 
             // Ukuran keluaran

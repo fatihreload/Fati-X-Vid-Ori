@@ -116,6 +116,39 @@ object MediaUtils {
         }
     }
 
+    /**
+     * Bingkai asli (belum di-chroma-key) dari overlay gambar / video pada waktu timeline [tMs].
+     * Dipakai pipet warna, deteksi otomatis, dan pratinjau chroma key pada Android < 13.
+     */
+    suspend fun overlayFrame(
+        context: Context,
+        o: Overlay,
+        images: Map<String, Bitmap>,
+        tMs: Long,
+        maxW: Int = 480,
+    ): Bitmap? = withContext(Dispatchers.IO) {
+        when (o.kind) {
+            OverlayKind.IMAGE -> images[o.imageUri.toString()]
+            OverlayKind.VIDEO -> {
+                val uri = o.imageUri ?: return@withContext null
+                val r = MediaMetadataRetriever()
+                try {
+                    r.setDataSource(context, uri)
+                    val src = o.sourceMs.coerceAtLeast(1L)
+                    val t = ((tMs - o.startMs).coerceAtLeast(0L) + o.srcStartMs) % src
+                    val th = (maxW / o.aspect.coerceAtLeast(0.01f)).toInt().coerceAtLeast(16)
+                    r.getScaledFrameAtTime(t * 1000L, MediaMetadataRetriever.OPTION_CLOSEST, maxW, th)
+                        ?: r.getFrameAtTime(t * 1000L, MediaMetadataRetriever.OPTION_CLOSEST)
+                } catch (e: Exception) {
+                    null
+                } finally {
+                    r.release()
+                }
+            }
+            else -> null
+        }
+    }
+
     suspend fun decodeImage(context: Context, uri: Uri, maxDim: Int): Bitmap? = withContext(Dispatchers.IO) {
         try {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }

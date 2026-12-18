@@ -176,14 +176,14 @@ fun Timeline(
                         }
                         // Jalur overlay: banyak layer (teks, gambar, video)
                         OverlayArea(st, laneCount, totalDp, trackBg, onAddImage)
-                        // Trek audio
-                        Box(
+                        // Trek audio: potongan berurutan dari detik 0; ketuk untuk memilih, tarik tepi untuk memotong
+                        Row(
                             Modifier
                                 .padding(start = PLAYHEAD_PAD.dp)
-                                .height(TRACK_H)
+                                .height(TRACK_H),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            val m = p.music
-                            if (m == null) {
+                            if (p.audios.isEmpty()) {
                                 Box(
                                     Modifier
                                         .width(maxOf(totalDp, 220.dp))
@@ -196,23 +196,27 @@ fun Timeline(
                                     Text("+  Tambahkan audio", fontSize = 12.sp, color = Color(0xFFB8B8C0), modifier = Modifier.padding(start = 10.dp))
                                 }
                             } else {
-                                Box(
-                                    Modifier
-                                        .width((minOf(m.durationMs, p.totalMs) * DP_PER_MS).dp)
-                                        .fillMaxHeight()
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(Color(0xFF1E8E7E))
-                                        .border(2.dp, if (st.musicActive) Color.White else Color.Transparent, RoundedCornerShape(6.dp))
-                                        .clickable { st.selectMusic() },
-                                    contentAlignment = Alignment.CenterStart,
-                                ) {
-                                    Text(
-                                        "♪ ${m.name}",
-                                        fontSize = 11.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(horizontal = 8.dp),
-                                    )
+                                var acc = 0L
+                                p.audios.forEach { a ->
+                                    val visible = minOf(a.durationMs, p.totalMs - acc)
+                                    if (visible > 0L) {
+                                        key(a.id) { AudioBlock(a, visible, st.selectedAudio?.id == a.id, st) }
+                                    }
+                                    acc += a.durationMs
+                                }
+                                if (acc < p.totalMs) {
+                                    Box(
+                                        Modifier
+                                            .width(((p.totalMs - acc) * DP_PER_MS).dp.coerceIn(40.dp, 140.dp))
+                                            .fillMaxHeight()
+                                            .padding(start = 2.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(trackBg)
+                                            .clickable(onClick = onAddAudio),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text("+ audio", fontSize = 11.sp, color = Color(0xFFB8B8C0), maxLines = 1)
+                                    }
                                 }
                             }
                         }
@@ -390,6 +394,78 @@ private fun ClipBlock(c: Clip, selected: Boolean, thumbs: List<ImageBitmap>?, st
                     st.updateClip(cur.id, live = true) {
                         val minSrc = (300 * it.speed).toLong()
                         it.copy(trimEndMs = (it.trimEndMs + dMs).toLong().coerceIn(it.trimStartMs + minSrc, it.sourceMs))
+                    }
+                },
+                onEnd = { st.endLive() },
+            )
+        }
+    }
+}
+
+/**
+ * Satu potongan audio di timeline. [visibleMs] = bagian yang masih berada di dalam durasi video.
+ * Saat dipilih muncul pegangan di kedua tepi untuk memotong awal / akhir audio.
+ */
+@Composable
+private fun AudioBlock(a: AudioClip, visibleMs: Long, selected: Boolean, st: EditorState) {
+    val density = LocalDensity.current
+    val pxPerMs = with(density) { DP_PER_MS.dp.toPx() }
+    val cur by rememberUpdatedState(a)
+    Box(
+        Modifier
+            .width((visibleMs * DP_PER_MS).dp)
+            .fillMaxHeight()
+            .padding(horizontal = 0.5.dp)
+    ) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .clip(RoundedCornerShape(6.dp))
+                .background(Color(0xFF1E8E7E))
+                .pointerInput(a.id) {
+                    detectTapGestures {
+                        st.selectAudio(if (st.selectedAudio?.id == a.id) null else a.id)
+                    }
+                },
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Text(
+                "♪ ${a.name}" + if (a.volume == 0f) " 🔇" else "",
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Clip,
+                modifier = Modifier.padding(horizontal = 8.dp),
+            )
+        }
+        if (selected) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .border(2.dp, Color.White, RoundedCornerShape(6.dp))
+            )
+            TrimHandle(
+                align = Alignment.CenterStart,
+                onDrag = { dx ->
+                    val dMs = dx / pxPerMs
+                    st.updateAudio(cur.id, live = true) {
+                        val nt = (it.trimStartMs + dMs).toLong().coerceIn(0L, (it.trimEndMs - 300L).coerceAtLeast(0L))
+                        it.copy(trimStartMs = nt)
+                    }
+                },
+                onEnd = { st.endLive() },
+            )
+            TrimHandle(
+                align = Alignment.CenterEnd,
+                onDrag = { dx ->
+                    val dMs = dx / pxPerMs
+                    st.updateAudio(cur.id, live = true) {
+                        val p = st.project
+                        val idx = p.audios.indexOfFirst { x -> x.id == it.id }.coerceAtLeast(0)
+                        // Bagian audio yang melewati akhir video tidak terlihat: mulai menyeret dari tepi yang terlihat
+                        val room = (p.totalMs - p.audioOffsetOf(idx)).coerceAtLeast(300L)
+                        val baseEnd = minOf(it.trimEndMs, it.trimStartMs + room)
+                        val lo = it.trimStartMs + 300L
+                        it.copy(trimEndMs = (baseEnd + dMs).toLong().coerceIn(lo, maxOf(lo, it.sourceMs)))
                     }
                 },
                 onEnd = { st.endLive() },

@@ -82,26 +82,40 @@ data class Overlay(
     val fxAll: Boolean = false,   // hanya kind = EFFECT: efek layer juga berlaku ke semua teks & overlay
     val keyframes: List<Keyframe> = emptyList(), // animasi posisi/ukuran/putar
     val layer: Int = 0,           // jalur (lane) overlay di timeline; makin besar = makin di atas saat dirender
+    val chroma: ChromaKey = ChromaKey(), // chroma key (layar hijau/biru) untuk overlay gambar/video
 )
 
-data class MusicTrack(
+/**
+ * Satu potongan di trek audio. Potongan-potongan diputar berurutan dari detik 0 (seperti trek video utama):
+ * trimStartMs..trimEndMs adalah bagian yang dipakai dari berkas sumber (sourceMs).
+ */
+data class AudioClip(
+    val id: Long,
     val uri: Uri,
     val name: String,
-    val durationMs: Long,
+    val sourceMs: Long,
+    val trimStartMs: Long = 0L,
+    val trimEndMs: Long = sourceMs,
     val volume: Float = 1f,
-)
+) {
+    val durationMs: Long get() = (trimEndMs - trimStartMs).coerceAtLeast(1L)
+}
 
 data class Project(
     val clips: List<Clip> = emptyList(),
     val overlays: List<Overlay> = emptyList(),
-    val music: MusicTrack? = null,
+    val audios: List<AudioClip> = emptyList(),
     val ratio: Ratio = Ratio.ORIGINAL,
 ) {
     val totalMs: Long get() = clips.sumOf { it.durationMs }
+    val audioTotalMs: Long get() = audios.sumOf { it.durationMs }
     val aspect: Float get() = ratio.value ?: clips.firstOrNull()?.displayAspect ?: (16f / 9f)
 }
 
 fun Project.offsetOf(index: Int): Long = clips.take(index).sumOf { it.durationMs }
+
+/** Waktu mulai potongan audio ke-[index] di timeline (ms). */
+fun Project.audioOffsetOf(index: Int): Long = audios.take(index).sumOf { it.durationMs }
 
 /** Mengembalikan (indeks klip, waktu lokal di klip dalam ms keluaran) untuk waktu timeline. */
 fun Project.locate(timeMs: Long): Pair<Int, Long> {
