@@ -197,14 +197,29 @@ class EditorState {
             val minS = if (o.kind == OverlayKind.TEXT) 20f else 0.05f
             val maxS = if (o.kind == OverlayKind.TEXT) 400f else 3f
             val rot = (((o.rotation + rotate + 180f) % 360f) + 360f) % 360f - 180f
+            val ns = (o.size * zoom).coerceIn(minS, maxS)
+            // Titik tengah boleh melewati tepi bingkai sejauh setengah ukuran objek,
+            // sehingga objek bisa digeser sampai benar-benar ke ujung (hanya tepinya yang tersisa / keluar bingkai).
+            val limX = panLimitX(o, ns)
+            val limY = panLimitY(o, ns)
             val nv = KfValue(
-                (o.x + panX).coerceIn(-1f, 1f),
-                (o.y + panY).coerceIn(-1f, 1f),
-                (o.size * zoom).coerceIn(minS, maxS),
+                (o.x + panX).coerceIn(-limX, limX),
+                (o.y + panY).coerceIn(-limY, limY),
+                ns,
                 rot,
             )
             keyedOverlay(o0, nv)
         }
+    }
+
+    /** Batas geser titik tengah overlay (satuan setengah bingkai): tepi bingkai + setengah ukuran objek. */
+    private fun panLimitX(o: Overlay, size: Float): Float =
+        (1f + if (o.kind == OverlayKind.TEXT) 0.9f else size).coerceAtMost(3f)
+
+    private fun panLimitY(o: Overlay, size: Float): Float {
+        val half = if (o.kind == OverlayKind.TEXT) 0.3f
+        else maxOf(size, size * project.aspect / o.aspect.coerceAtLeast(0.01f))
+        return (1f + half).coerceAtMost(3f)
     }
 
     /** Tanpa keyframe: ubah nilai dasar. Dengan keyframe: buat/perbarui keyframe di posisi kepala putar. */
