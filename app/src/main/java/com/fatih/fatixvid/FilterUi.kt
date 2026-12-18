@@ -62,12 +62,12 @@ private val CHIP = Color(0xFF2C2C31)
 private val MUTED = Color(0xFF8A8A92)
 
 /**
- * Panel Filter (gaya CapCut): tab Filter/Sesuaikan, pencarian, favorit, kategori,
+ * Panel Filter (gaya CapCut): pencarian, favorit, kategori,
  * grid thumbnail 4 kolom (gambar contoh + label berwarna) dan slider intensitas.
  * Menggantikan timeline + toolbar selama dibuka, sehingga pratinjau tidak berubah ukuran.
  */
 @Composable
-fun FilterPanel(clip: Clip?, st: EditorState, onOpenAdjust: () -> Unit, onClose: () -> Unit) {
+fun FilterPanel(clip: Clip?, st: EditorState, onClose: () -> Unit) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("fatixvid_prefs", Context.MODE_PRIVATE) }
     var favs by remember { mutableStateOf<Set<String>>(prefs.getStringSet("fav_filters", emptySet())?.toSet() ?: emptySet()) }
@@ -123,7 +123,6 @@ fun FilterPanel(clip: Clip?, st: EditorState, onOpenAdjust: () -> Unit, onClose:
             horizontalArrangement = Arrangement.spacedBy(24.dp),
         ) {
             FTab("Filter", true) { }
-            FTab("Sesuaikan", false, onOpenAdjust)
             Box(Modifier.weight(1f))
             Box(
                 Modifier.size(36.dp).clip(CircleShape).clickable(onClick = onClose),

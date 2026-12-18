@@ -813,7 +813,6 @@ fun EditorScreen() {
                 FilterPanel(
                     clip = clipTarget,
                     st = st,
-                    onOpenAdjust = { menu = ToolMenu.ADJUST },
                     onClose = { menu = ToolMenu.ROOT; panel = null },
                 )
             } else if (!fullscreen) {
