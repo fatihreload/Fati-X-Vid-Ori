@@ -2,16 +2,6 @@ package com.fatih.fatixvid
 
 import android.net.Uri
 
-enum class VidFilter(val label: String) {
-    NORMAL("Normal"),
-    BW("Hitam Putih"),
-    WARM("Hangat"),
-    COOL("Dingin"),
-    FADED("Pudar"),
-    VIVID("Vivid"),
-    SEPIA("Sepia"),
-}
-
 enum class Ratio(val label: String, val value: Float?) {
     ORIGINAL("Asli", null),
     R9_16("9:16", 9f / 16f),
@@ -34,6 +24,7 @@ data class Clip(
     val flipH: Boolean = false,
     val volume: Float = 1f,
     val filter: VidFilter = VidFilter.NORMAL,
+    val filterStrength: Float = 1f, // intensitas filter 0..1
     val brightness: Float = 0f,
     val contrast: Float = 0f,
     val saturation: Float = 0f,
@@ -58,7 +49,7 @@ data class Clip(
 
 const val MAX_LAYERS = 8
 
-enum class OverlayKind { TEXT, IMAGE, VIDEO }
+enum class OverlayKind { TEXT, IMAGE, VIDEO, EFFECT }
 
 /**
  * size: untuk TEXT = ukuran huruf pada lebar acuan 1080 px; untuk IMAGE = fraksi lebar frame.
@@ -81,6 +72,8 @@ data class Overlay(
     val srcStartMs: Long = 0L,    // titik awal pemutaran di dalam video sumber (untuk overlay video)
     val aspect: Float = 1f,       // rasio lebar/tinggi (untuk overlay video)
     val rotation: Float = 0f,
+    val fx: ClipFx = ClipFx.NONE, // EFFECT: efek layer; TEXT/IMAGE/VIDEO: efek yang menempel pada objek itu
+    val fxAll: Boolean = false,   // hanya kind = EFFECT: efek layer juga berlaku ke semua teks & overlay
     val layer: Int = 0,           // jalur (lane) overlay di timeline; makin besar = makin di atas saat dirender
 )
 

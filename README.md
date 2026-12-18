@@ -11,8 +11,9 @@ Editor video Android (Kotlin + Jetpack Compose + Media3) dengan tampilan bergaya
 - Trek overlay (gambar/video): potong di timeline (tarik tepi / Bagi ✂), geser kiri-kanan-atas-bawah, perbesar/perkecil, putar; lewat tombol di panel Posisi atau langsung di pratinjau (1 jari geser, 2 jari cubit + putar)
 - Banyak layer overlay seperti CapCut: teks/gambar/video di jalur sendiri, seret atas-bawah untuk pindah layer, seret ke jalur kosong paling bawah untuk membuat layer baru; timeline bisa digulir vertikal
 - Menu Sesuaikan di bilah bawah utama (gaya CapCut): Kecerahan, Kontras, Saturasi, Kecemerlangan, Pertajam, Kejernihan, Sorotan, Bayangan, Putih, Hitam, Suhu, Rona, Pudar, Vinyet + tab Pintar (preset). Ekspor memakai tabel warna 3D (SingleColorLut) dan shader khusus (Adjust.kt)
+- Effect (menu Effect): pilih tujuan **Video utama** (menempel di klip), **Layer overlay** (batang efek di jalur overlay timeline: geser, pangkas, bagi, duplikat, tumpuk; opsi "Ikut teks & overlay" membuat efek juga berlaku ke semua teks/gambar/video overlay), atau **Teks/Overlay** (efek menempel pada satu teks/overlay terpilih lewat tombol Efek di alat Teks/Overlay). Dirender sama di pratinjau dan ekspor
 - Panel alat memakai slot tinggi tetap, jadi pratinjau tidak mengecil saat mengedit
-- Filter (Hitam Putih, Hangat, Dingin, Pudar, Vivid, Sepia) dan penyesuaian kecerahan/kontras/saturasi
+- Filter gaya CapCut (menu Filter): 60+ filter dalam kategori Unggulan, Sinema, Potret, Pemandangan, Vintage, Hitam Putih, Natal, Tahun Baru; grid thumbnail 4 kolom dengan gambar contoh, pencarian, favorit (☆/🔖), slider intensitas, dan pintasan ke tab Sesuaikan. Pratinjau (ColorMatrix) dan ekspor (tabel warna 3D) memakai rumus yang sama (Filters.kt)
 - Rasio proyek: Asli, 9:16, 16:9, 1:1, 4:5, 3:4
 - Undo / Redo
 - Ekspor MP4 480p/720p/1080p ke `Movies/Fati-X Vid`

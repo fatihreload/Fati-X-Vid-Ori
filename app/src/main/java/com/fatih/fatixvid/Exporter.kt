@@ -6,6 +6,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.RectF
 import android.media.MediaMetadataRetriever
@@ -63,14 +64,31 @@ import kotlin.coroutines.resume
 fun drawOverlayItem(
     canvas: Canvas, w: Int, h: Int, o: Overlay, images: Map<String, Bitmap>,
     videoFrames: Map<Long, Bitmap> = emptyMap(),
+    fxAll: FxFrame = FxFrame(),   // efek layer yang berlaku ke semua objek (titik putar = tengah bingkai)
+    fxOwn: FxFrame = FxFrame(),   // efek milik objek ini (titik putar = tengah objek)
 ): RectF? {
     val cx = w * (1f + o.x) / 2f
     val cy = h * (1f + o.y) / 2f
-    canvas.save()
+    val saved = canvas.save()
+    applyFxTransform(canvas, fxAll, w / 2f, h / 2f, w, h)
+    applyFxTransform(canvas, fxOwn, cx, cy, w, h)
+    val tint = combineFx(listOf(fxAll, fxOwn))
+    if (hasFxColor(tint)) {
+        val paint = Paint().apply { colorFilter = ColorMatrixColorFilter(fxColorMatrix(tint)) }
+        canvas.saveLayer(-w.toFloat(), -h.toFloat(), 2f * w, 2f * h, paint)
+    }
     if (o.rotation != 0f) canvas.rotate(o.rotation, cx, cy)
     val r = drawOverlayItemUnrotated(canvas, w, h, o, images, videoFrames)
-    canvas.restore()
+    canvas.restoreToCount(saved)
     return r
+}
+
+/** Urutan sama dengan graphicsLayer Compose: skala & putar di sekitar titik putar, lalu geser. */
+private fun applyFxTransform(canvas: Canvas, f: FxFrame, px: Float, py: Float, w: Int, h: Int) {
+    if (f.scale == 1f && f.tx == 0f && f.ty == 0f && f.rot == 0f) return
+    canvas.translate(f.tx * w, f.ty * h)
+    if (f.rot != 0f) canvas.rotate(f.rot, px, py)
+    if (f.scale != 1f) canvas.scale(f.scale, f.scale, px, py)
 }
 
 /** Kotak pembatas (tanpa rotasi) -> dipakai pratinjau, yang memutar garis seleksinya sendiri. */
@@ -120,6 +138,7 @@ private fun drawOverlayItemUnrotated(
 private class TimelineOverlay(
     private val context: Context,
     private val items: List<Overlay>,
+    private val fxLayers: List<Overlay>,
     private val images: Map<String, Bitmap>,
     private val w: Int,
     private val h: Int,
@@ -151,10 +170,18 @@ private class TimelineOverlay(
         val t = presentationTimeUs / 1000L
         val active = items.filter { t >= it.startMs && t < it.startMs + it.durationMs }.sortedBy { it.layer }
         if (active.isEmpty()) return blank
+        val fxAllFrame = overlayFxAll(fxLayers, t)
+        val fxOwnFrames = active.map { overlayFxOwn(it, t) }
+        val idle = FxFrame()
+        val animated = fxAllFrame != idle || fxOwnFrames.any { it != idle }
         val key = ArrayList<Long>()
         for (o in active) {
             key.add(o.id)
             if (o.kind == OverlayKind.VIDEO) key.add(videoTime(o, t))
+        }
+        if (animated) {
+            key.add(-1L)
+            key.add(t)
         }
         if (key == cacheKey) return cacheBitmap
         val frames = HashMap<Long, Bitmap>()
@@ -163,7 +190,7 @@ private class TimelineOverlay(
         }
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
-        active.forEach { drawOverlayItem(canvas, w, h, it, images, frames) }
+        active.forEachIndexed { i, o -> drawOverlayItem(canvas, w, h, o, images, frames, fxAllFrame, fxOwnFrames[i]) }
         cacheKey = key
         cacheBitmap = bmp
         return bmp
@@ -193,23 +220,8 @@ object Exporter {
                 .setScale(if (c.flipH) -1f else 1f, 1f)
                 .build()
         }
-        when (c.filter) {
-            VidFilter.NORMAL -> Unit
-            VidFilter.BW -> l += RgbFilter.createGrayscaleFilter()
-            VidFilter.WARM -> l += RgbAdjustment.Builder().setRedScale(1.15f).setBlueScale(0.88f).build()
-            VidFilter.COOL -> l += RgbAdjustment.Builder().setRedScale(0.88f).setBlueScale(1.15f).build()
-            VidFilter.FADED -> {
-                l += HslAdjustment.Builder().adjustSaturation(-40f).build()
-                l += Contrast(-0.1f)
-            }
-            VidFilter.VIVID -> {
-                l += HslAdjustment.Builder().adjustSaturation(45f).build()
-                l += Contrast(0.1f)
-            }
-            VidFilter.SEPIA -> {
-                l += RgbFilter.createGrayscaleFilter()
-                l += RgbAdjustment.Builder().setRedScale(1.2f).setGreenScale(1.0f).setBlueScale(0.75f).build()
-            }
+        if (c.filter != VidFilter.NORMAL) {
+            l += SingleColorLut.createFromCube(buildFilterCube(c.filter, c.filterStrength))
         }
         if (c.brightness != 0f) l += Brightness(c.brightness)
         if (c.contrast != 0f) l += Contrast(c.contrast)
@@ -304,9 +316,12 @@ object Exporter {
                 w, h,
                 if (p.ratio == Ratio.ORIGINAL) Presentation.LAYOUT_SCALE_TO_FIT else Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP,
             )
-            val ovItems = p.overlays.filter { it.durationMs > 0 }
+            // Efek di jalur overlay: dipasang sebelum overlay teks/gambar
+            val fxItems = p.overlays.filter { it.kind == OverlayKind.EFFECT && it.durationMs > 0 && it.fx != ClipFx.NONE }
+            if (fxItems.isNotEmpty()) compEffects += TimelineFxEffect(fxItems)
+            val ovItems = p.overlays.filter { it.durationMs > 0 && it.kind != OverlayKind.EFFECT }
             if (ovItems.isNotEmpty()) {
-                val created = TimelineOverlay(context, ovItems, images, w, h)
+                val created = TimelineOverlay(context, ovItems, p.overlays.filter { it.kind == OverlayKind.EFFECT }, images, w, h)
                 tOverlay = created
                 compEffects += OverlayEffect(ImmutableList.of(created))
             }

@@ -440,7 +440,11 @@ private fun OverlayBar(o: Overlay, st: EditorState) {
     val pxPerMs = with(density) { DP_PER_MS.dp.toPx() }
     val lanePx = with(density) { LANE_PITCH.toPx() }
     val selected = st.selectedOverlayId == o.id
-    val color = if (o.kind == OverlayKind.TEXT) Color(0xFFB8860B) else Color(0xFF7E57C2)
+    val color = when (o.kind) {
+        OverlayKind.TEXT -> Color(0xFFB8860B)
+        OverlayKind.EFFECT -> Color(0xFF1E8E86)
+        else -> Color(0xFF7E57C2)
+    }
     Box(
         Modifier
             .offset(x = PLAYHEAD_PAD.dp + (o.startMs * DP_PER_MS).dp, y = LANE_PITCH * o.layer)
@@ -515,7 +519,8 @@ private fun OverlayBar(o: Overlay, st: EditorState) {
                 OverlayKind.TEXT -> "T  ${o.text}"
                 OverlayKind.IMAGE -> "▣  Gambar"
                 OverlayKind.VIDEO -> "▶  Video"
-            },
+                OverlayKind.EFFECT -> "✦  ${o.fx.label}" + if (o.fxAll) "  (semua)" else ""
+            } + (if (o.kind != OverlayKind.EFFECT && o.fx != ClipFx.NONE) "  ✦" else ""),
             fontSize = 11.sp,
             maxLines = 1,
             overflow = TextOverflow.Clip,

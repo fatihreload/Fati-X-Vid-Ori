@@ -119,7 +119,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
-enum class ToolMenu { ROOT, EDIT, AUDIO, TEXT, OVERLAY, ADJUST, FILTER, RATIO, EFFECT }
+enum class ToolMenu { ROOT, EDIT, AUDIO, TEXT, OVERLAY, ADJUST, FILTER, RATIO, EFFECT, FXLAYER }
 enum class ToolPanel { SPEED, VOLUME, MUSICVOL, TEXTSTYLE, IMGSIZE, DURATION, TRANSFORM }
 
 // Tinggi slot panel dibuat tetap supaya pratinjau tidak mengecil/menutup saat panel dibuka-tutup.
@@ -148,6 +148,7 @@ fun EditorScreen() {
     var curIndex by remember { mutableIntStateOf(0) }
     var menu by remember { mutableStateOf(ToolMenu.ROOT) }
     var panel by remember { mutableStateOf<ToolPanel?>(null) }
+    var fxStartMode by remember { mutableStateOf(0) } // mode awal panel Effect: 0 video utama, 1 layer, 2 objek terpilih
     var fullscreen by remember { mutableStateOf(false) }
     var textDialog by remember { mutableStateOf<TextDialog?>(null) }
     var showExport by remember { mutableStateOf(false) }
@@ -456,6 +457,14 @@ fun EditorScreen() {
     // Pilih overlay -> menu overlay/teks terbuka dengan panel posisi (tombol geser, ukuran, putar)
     LaunchedEffect(st.selectedOverlayId) {
         val o = st.project.overlays.firstOrNull { it.id == st.selectedOverlayId } ?: return@LaunchedEffect
+        if (o.kind == OverlayKind.EFFECT) {
+            // Efek di jalur overlay: menu khusus (panel Effect yang sedang terbuka tidak ditutup)
+            if (menu != ToolMenu.EFFECT) {
+                menu = ToolMenu.FXLAYER
+                panel = null
+            }
+            return@LaunchedEffect
+        }
         menu = if (o.kind == OverlayKind.TEXT) ToolMenu.TEXT else ToolMenu.OVERLAY
         panel = ToolPanel.TRANSFORM
     }
@@ -550,9 +559,19 @@ fun EditorScreen() {
                         val pvSwap = pvRot == 90 || pvRot == 270
                         // Waktu lokal klip untuk effect animasi
                         fun fxNow(): FxFrame {
-                            val c = pvClip ?: return FxFrame()
-                            val local = (st.timeMs - project.offsetOf(curIndex)).coerceAtLeast(0L)
-                            return c.fx.frame(local / 1000f)
+                            val t = st.timeMs
+                            val frames = ArrayList<FxFrame>()
+                            // 1) efek yang menempel langsung di klip utama
+                            if (pvClip != null && pvClip.fx != ClipFx.NONE) {
+                                val local = (t - project.offsetOf(curIndex)).coerceAtLeast(0L)
+                                frames += pvClip.fx.frame(local / 1000f)
+                            }
+                            // 2) efek di jalur overlay yang aktif pada waktu ini
+                            project.overlays
+                                .filter { it.kind == OverlayKind.EFFECT && it.fx != ClipFx.NONE && t >= it.startMs && t < it.startMs + it.durationMs }
+                                .sortedBy { it.layer }
+                                .forEach { frames += it.fx.frame((t - it.startMs) / 1000f) }
+                            return combineFx(frames)
                         }
                         val frameW = maxWidth
                         val frameH = maxHeight
@@ -622,11 +641,12 @@ fun EditorScreen() {
                             val w = size.width.toInt()
                             val h = size.height.toInt()
                             val t = st.timeMs
+                            val fxAllNow = overlayFxAll(project.overlays, t)
                             var selRect: android.graphics.RectF? = null
                             drawIntoCanvas { c ->
                                 project.overlays.sortedBy { it.layer }.forEach { o ->
-                                    if (t >= o.startMs && t < o.startMs + o.durationMs) {
-                                        val r = drawOverlayItem(c.nativeCanvas, w, h, o, images)
+                                    if (o.kind != OverlayKind.EFFECT && t >= o.startMs && t < o.startMs + o.durationMs) {
+                                        val r = drawOverlayItem(c.nativeCanvas, w, h, o, images, fxAll = fxAllNow, fxOwn = overlayFxOwn(o, t))
                                         if (r != null && o.id == st.selectedOverlayId) selRect = r
                                     }
                                 }
@@ -677,12 +697,30 @@ fun EditorScreen() {
             if (!fullscreen && menu == ToolMenu.ADJUST) {
                 // Menu Sesuaikan: menggantikan timeline + toolbar (tinggi sama) agar pratinjau tidak berubah
                 AdjustPanel(clip = clipTarget, st = st, onClose = { menu = ToolMenu.ROOT; panel = null })
+            } else if (!fullscreen && menu == ToolMenu.FILTER) {
+                FilterPanel(
+                    clip = clipTarget,
+                    st = st,
+                    onOpenAdjust = { menu = ToolMenu.ADJUST },
+                    onClose = { menu = ToolMenu.ROOT; panel = null },
+                )
             } else if (!fullscreen && menu == ToolMenu.EFFECT) {
                 EffectPanel(
                     clip = clipTarget,
                     thumb = clipTarget?.let { thumbs[it.uri.toString()]?.firstOrNull() },
                     st = st,
-                    onClose = { menu = ToolMenu.ROOT; panel = null },
+                    startMode = fxStartMode,
+                    onClose = {
+                        // Kembali ke alat yang relevan: layer efek -> alat layer efek; teks/overlay -> menunya
+                        val sel = st.project.overlays.firstOrNull { it.id == st.selectedOverlayId }
+                        menu = when {
+                            sel == null -> ToolMenu.ROOT
+                            sel.kind == OverlayKind.EFFECT -> ToolMenu.FXLAYER
+                            fxStartMode == 2 -> if (sel.kind == OverlayKind.TEXT) ToolMenu.TEXT else ToolMenu.OVERLAY
+                            else -> ToolMenu.ROOT
+                        }
+                        panel = null
+                    },
                 )
             } else if (!fullscreen) {
                 Timeline(
@@ -703,7 +741,7 @@ fun EditorScreen() {
 
                 // ----- Panel & toolbar -----
                 // Slot tetap: tinggi tidak berubah saat panel dibuka/ditutup, jadi pratinjau stabil.
-                val slotOpen = panel != null || menu == ToolMenu.FILTER || menu == ToolMenu.ADJUST || menu == ToolMenu.RATIO
+                val slotOpen = panel != null || menu == ToolMenu.ADJUST || menu == ToolMenu.RATIO
                 if (slotOpen) Box(
                     Modifier
                         .fillMaxWidth()
@@ -711,23 +749,6 @@ fun EditorScreen() {
                         .background(Color(0xFF1B1B1E))
                 ) {
                 when (menu) {
-                    ToolMenu.FILTER -> PanelBox("Filter", onClose = { menu = ToolMenu.ROOT }) {
-                        if (clipTarget == null) {
-                            Hint("Tambahkan video terlebih dahulu")
-                        } else {
-                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                VidFilter.values().forEach { f ->
-                                    FilterChip(
-                                        selected = clipTarget.filter == f,
-                                        onClick = { st.updateClip(clipTarget.id) { it.copy(filter = f) } },
-                                        label = { Text(f.label) },
-                                    )
-                                }
-                            }
-                            Hint("Berlaku untuk klip yang dipilih / di posisi kepala putar")
-                        }
-                    }
-
                     ToolMenu.RATIO -> PanelBox("Rasio", onClose = { menu = ToolMenu.ROOT }) {
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Ratio.values().forEach { r ->
@@ -810,7 +831,7 @@ fun EditorScreen() {
                                         if (selOv == null) Hint("Pilih teks atau overlay di lini masa") else TransformPanel(st, selOv)
                                     }
                                     ToolPanel.DURATION -> {
-                                        if (selOv == null) Hint("Pilih teks atau gambar di lini masa") else {
+                                        if (selOv == null) Hint("Pilih teks, gambar, atau efek di lini masa") else {
                                             val maxD = maxOf(600f, (st.rightBound(selOv) - selOv.startMs).toFloat())
                                             LabeledSlider("Durasi", "%.1f dtk".format(selOv.durationMs / 1000f), selOv.durationMs.toFloat(), 500f..maxD,
                                                 { v -> st.updateOverlay(selOv.id, live = true) { it.copy(durationMs = v.toLong()) } }, { st.endLive() })
@@ -839,7 +860,7 @@ fun EditorScreen() {
                                     ToolItem("☼", "Sesuaikan") { menu = ToolMenu.ADJUST }
                                     ToolItem("▣", "Overlay") { menu = ToolMenu.OVERLAY }
                                     ToolItem("◐", "Filter") { menu = ToolMenu.FILTER }
-                                    ToolItem("✦", "Effect") { menu = ToolMenu.EFFECT }
+                                    ToolItem("✦", "Effect") { fxStartMode = 0; menu = ToolMenu.EFFECT }
                                     ToolItem("▭", "Rasio") { menu = ToolMenu.RATIO }
                                 }
                                 ToolMenu.EDIT -> {
@@ -881,6 +902,7 @@ fun EditorScreen() {
                                     ToolItem("✎", "Ubah", isText) { selOv?.let { textDialog = TextDialog(it.id, it.text) } }
                                     ToolItem("Aa", "Gaya", isText, panel == ToolPanel.TEXTSTYLE) { panel = ToolPanel.TEXTSTYLE }
                                     ToolItem("⏱", "Durasi", isText, panel == ToolPanel.DURATION) { panel = ToolPanel.DURATION }
+                                    ToolItem("✦", "Efek", isText) { fxStartMode = 2; menu = ToolMenu.EFFECT }
                                     ToolItem("❐", "Duplikat", isText) { selOv?.let { st.duplicateOverlay(it.id) } }
                                 }
                                 ToolMenu.OVERLAY -> {
@@ -894,7 +916,23 @@ fun EditorScreen() {
                                     ToolItem("✥", "Posisi", isImg, panel == ToolPanel.TRANSFORM) { panel = ToolPanel.TRANSFORM }
                                     ToolItem("⤡", "Ukuran", isImg, panel == ToolPanel.IMGSIZE) { panel = ToolPanel.IMGSIZE }
                                     ToolItem("⏱", "Durasi", isImg, panel == ToolPanel.DURATION) { panel = ToolPanel.DURATION }
+                                    ToolItem("✦", "Efek", isImg) { fxStartMode = 2; menu = ToolMenu.EFFECT }
                                     ToolItem("❐", "Duplikat", isImg) { selOv?.let { st.duplicateOverlay(it.id) } }
+                                }
+                                ToolMenu.FXLAYER -> {
+                                    val isFx = selOv?.kind == OverlayKind.EFFECT
+                                    ToolItem("‹", "Kembali") { menu = ToolMenu.ROOT; panel = null }
+                                    ToolItem("✦", "Ganti efek", isFx) { fxStartMode = 1; menu = ToolMenu.EFFECT }
+                                    ToolItem("✕", "Hapus", isFx) {
+                                        selOv?.let { st.deleteOverlay(it.id) }
+                                        menu = ToolMenu.ROOT
+                                        panel = null
+                                    }
+                                    ToolItem("✂", "Bagi", isFx) {
+                                        if (!st.splitOverlayAtPlayhead()) notify("Letakkan kepala putar di dalam efek")
+                                    }
+                                    ToolItem("⏱", "Durasi", isFx, panel == ToolPanel.DURATION) { panel = ToolPanel.DURATION }
+                                    ToolItem("❐", "Duplikat", isFx) { selOv?.let { st.duplicateOverlay(it.id) } }
                                 }
                                 else -> {
                                     ToolItem("‹", "Kembali") { menu = ToolMenu.ROOT; panel = null }
@@ -1143,11 +1181,30 @@ private fun OverlayVideoView(o: Overlay, st: EditorState, isPlaying: Boolean, fr
         val wDp = frameW * o.size
         val hDp = wDp / o.aspect.coerceAtLeast(0.01f)
         key(p) {
+          Box(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val f = overlayFxAll(st.project.overlays, st.timeMs)
+                    scaleX = f.scale
+                    scaleY = f.scale
+                    translationX = f.tx * size.width
+                    translationY = f.ty * size.height
+                    rotationZ = f.rot
+                }
+          ) {
             AndroidView(
                 modifier = Modifier
                     .offset(x = frameW * (1f + o.x) / 2f - wDp / 2f, y = frameH * (1f + o.y) / 2f - hDp / 2f)
                     .requiredSize(wDp, hDp)
-                    .graphicsLayer { rotationZ = o.rotation },
+                    .graphicsLayer {
+                        val f = overlayFxOwn(o, st.timeMs)
+                        rotationZ = o.rotation + f.rot
+                        scaleX = f.scale
+                        scaleY = f.scale
+                        translationX = f.tx * size.width
+                        translationY = f.ty * size.height
+                    },
                 factory = { ctx ->
                     (LayoutInflater.from(ctx).inflate(R.layout.player_texture, null) as PlayerView).apply {
                         this.player = p
@@ -1155,7 +1212,12 @@ private fun OverlayVideoView(o: Overlay, st: EditorState, isPlaying: Boolean, fr
                         resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                     }
                 },
+                update = { pv ->
+                    val t = st.timeMs
+                    applyOverlayTint(pv, combineFx(listOf(overlayFxAll(st.project.overlays, t), overlayFxOwn(o, t))))
+                },
             )
+          }
         }
     }
 }

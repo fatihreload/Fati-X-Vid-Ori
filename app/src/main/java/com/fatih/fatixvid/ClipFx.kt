@@ -33,6 +33,40 @@ data class FxFrame(
     val white: Float = 0f,
 )
 
+/** Gabungkan beberapa efek yang aktif bersamaan menjadi satu keadaan gambar. */
+fun combineFx(list: List<FxFrame>): FxFrame {
+    if (list.isEmpty()) return FxFrame()
+    if (list.size == 1) return list[0]
+    var o = FxFrame()
+    for (f in list) {
+        o = FxFrame(
+            scale = o.scale * f.scale,
+            tx = o.tx + f.tx,
+            ty = o.ty + f.ty,
+            rot = o.rot + f.rot,
+            sat = o.sat * f.sat,
+            r = o.r * f.r,
+            g = o.g * f.g,
+            b = o.b * f.b,
+            white = maxOf(o.white, f.white),
+        )
+    }
+    return o
+}
+
+/** Efek layer (jalur overlay) yang berlaku ke semua teks/overlay pada waktu tMs (titik putar = tengah bingkai). */
+fun overlayFxAll(all: List<Overlay>, tMs: Long): FxFrame =
+    combineFx(
+        all.filter { it.kind == OverlayKind.EFFECT && it.fxAll && it.fx != ClipFx.NONE && tMs >= it.startMs && tMs < it.startMs + it.durationMs }
+            .sortedBy { it.layer }
+            .map { it.fx.frame((tMs - it.startMs) / 1000f) }
+    )
+
+/** Efek yang menempel pada satu teks/overlay (titik putar = tengah objek). */
+fun overlayFxOwn(o: Overlay, tMs: Long): FxFrame =
+    if (o.kind == OverlayKind.EFFECT || o.fx == ClipFx.NONE) FxFrame()
+    else o.fx.frame((tMs - o.startMs).coerceAtLeast(0L) / 1000f)
+
 enum class FxGroup(val label: String) { GOYANG("Goyang"), ZOOM("Zoom"), KILAT("Kilat"), WARNA("Warna") }
 
 enum class ClipFx(val label: String, val group: FxGroup?) {
@@ -129,11 +163,35 @@ void main() {
 }
 """
 
+/** Efek langsung pada klip (waktu dihitung sejak awal klip). */
 class ClipFxEffect(private val fx: ClipFx) : GlEffect {
-    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram = ClipFxProgram(fx, useHdr)
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram {
+        var firstUs = Long.MIN_VALUE
+        return FxProgram(useHdr) { us ->
+            if (firstUs == Long.MIN_VALUE) firstUs = us
+            fx.frame((us - firstUs) / 1_000_000f)
+        }
+    }
 }
 
-private class ClipFxProgram(private val fx: ClipFx, useHdr: Boolean) : BaseGlShaderProgram(useHdr, 1) {
+/**
+ * Efek di jalur overlay: dipasang pada komposisi (di bawah teks/gambar overlay),
+ * aktif hanya pada rentang waktu masing-masing overlay bertipe EFFECT.
+ */
+class TimelineFxEffect(items: List<Overlay>) : GlEffect {
+    private val list = items.filter { it.kind == OverlayKind.EFFECT && it.fx != ClipFx.NONE && it.durationMs > 0 }.sortedBy { it.layer }
+
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram =
+        FxProgram(useHdr) { us ->
+            val tMs = us / 1000L
+            combineFx(
+                list.filter { tMs >= it.startMs && tMs < it.startMs + it.durationMs }
+                    .map { it.fx.frame((us - it.startMs * 1000L) / 1_000_000f) }
+            )
+        }
+}
+
+private class FxProgram(useHdr: Boolean, private val frameAt: (Long) -> FxFrame) : BaseGlShaderProgram(useHdr, 1) {
     private val program: GlProgram = try {
         GlProgram(FX_VERTEX, FX_FRAGMENT)
     } catch (e: Exception) {
@@ -141,7 +199,6 @@ private class ClipFxProgram(private val fx: ClipFx, useHdr: Boolean) : BaseGlSha
     }
     private var w = 1f
     private var h = 1f
-    private var firstUs = Long.MIN_VALUE
 
     init {
         program.setBufferAttribute(
@@ -158,8 +215,7 @@ private class ClipFxProgram(private val fx: ClipFx, useHdr: Boolean) : BaseGlSha
     }
 
     override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
-        if (firstUs == Long.MIN_VALUE) firstUs = presentationTimeUs
-        val f = fx.frame((presentationTimeUs - firstUs) / 1_000_000f)
+        val f = frameAt(presentationTimeUs)
         try {
             program.use()
             program.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)

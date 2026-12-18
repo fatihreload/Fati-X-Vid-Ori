@@ -46,7 +46,43 @@ import androidx.compose.ui.unit.sp
 
 /** Panel Effect: tab kategori + grid thumbnail bergerak, 4 kolom. */
 @Composable
-fun EffectPanel(clip: Clip?, thumb: ImageBitmap?, st: EditorState, onClose: () -> Unit) {
+fun EffectPanel(clip: Clip?, thumb: ImageBitmap?, st: EditorState, startMode: Int, onClose: () -> Unit) {
+    // Tujuan efek: 0 = video utama (klip), 1 = layer di jalur overlay timeline, 2 = teks/overlay terpilih
+    var mode by remember { mutableStateOf(startMode) }
+    val layerMode = mode == 1
+    val selFx = st.project.overlays.firstOrNull { it.id == st.selectedOverlayId && it.kind == OverlayKind.EFFECT }
+    val selObj = st.project.overlays.firstOrNull { it.id == st.selectedOverlayId && it.kind != OverlayKind.EFFECT }
+    // Layer efek juga berlaku ke teks & overlay? (untuk layer baru; layer terpilih memakai nilainya sendiri)
+    var allScope by remember { mutableStateOf(true) }
+    val scopeOn = selFx?.fxAll ?: allScope
+
+    fun addFxLayer(fx: ClipFx) {
+        val tot = st.project.totalMs
+        if (tot <= 0L) return
+        val start = st.timeMs.coerceAtMost((tot - 500L).coerceAtLeast(0L))
+        val dur = minOf(3000L, (tot - start).coerceAtLeast(500L))
+        st.addOverlay(
+            Overlay(
+                id = st.newId(), kind = OverlayKind.EFFECT, fx = fx, fxAll = allScope,
+                startMs = start, durationMs = dur, size = 0.4f,
+            )
+        )
+    }
+
+    fun pick(fx: ClipFx, c: Clip) {
+        if (mode == 0) {
+            st.updateClip(c.id) { it.copy(fx = fx) }
+        } else if (mode == 2) {
+            selObj?.let { o -> st.updateOverlay(o.id) { it.copy(fx = fx) } }   // efek menempel pada objek terpilih
+        } else if (fx == ClipFx.NONE) {
+            selFx?.let { st.deleteOverlay(it.id) }
+        } else if (selFx != null) {
+            st.updateOverlay(selFx.id) { it.copy(fx = fx) }   // ganti efek layer terpilih
+        } else {
+            addFxLayer(fx)                                     // tambah layer baru di posisi kepala putar
+        }
+    }
+
     var group by remember { mutableStateOf<FxGroup?>(null) } // null = Semua
     var time by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
@@ -75,8 +111,44 @@ fun EffectPanel(clip: Clip?, thumb: ImageBitmap?, st: EditorState, onClose: () -
             }
             Text("✓", Modifier.clickable(onClick = onClose).padding(horizontal = 16.dp, vertical = 8.dp), fontSize = 22.sp, color = Color.White)
         }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .height(36.dp)
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            TargetChip("Video utama", mode == 0) { mode = 0 }
+            TargetChip("Layer overlay", mode == 1) { mode = 1 }
+            TargetChip("Teks/Overlay", mode == 2) { mode = 2 }
+            if (mode == 1) {
+                TargetChip(if (scopeOn) "✓ Ikut teks & overlay" else "Ikut teks & overlay", scopeOn) {
+                    val nv = !scopeOn
+                    allScope = nv
+                    selFx?.let { f -> st.updateOverlay(f.id) { it.copy(fxAll = nv) } }
+                }
+                if (selFx != null) {
+                    Text(
+                        "＋ Layer baru",
+                        modifier = Modifier.clickable { st.selectedOverlayId = null }.padding(horizontal = 6.dp, vertical = 6.dp),
+                        color = MaterialTheme.colorScheme.primary,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
         if (clip == null) {
             Text("Tambahkan video terlebih dahulu", Modifier.padding(14.dp), fontSize = 13.sp, color = Color(0xFFAAAAAA))
+            return@Column
+        }
+        if (mode == 2 && selObj == null) {
+            Text(
+                "Pilih teks atau overlay di lini masa, lalu ketuk Efek di alat teks/overlay.",
+                Modifier.padding(14.dp), fontSize = 13.sp, color = Color(0xFFAAAAAA),
+            )
             return@Column
         }
         LazyVerticalGrid(
@@ -86,9 +158,13 @@ fun EffectPanel(clip: Clip?, thumb: ImageBitmap?, st: EditorState, onClose: () -
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             items(list) { fx ->
-                val selected = clip.fx == fx
+                val selected = when (mode) {
+                    0 -> clip.fx == fx
+                    2 -> selObj != null && selObj.fx == fx
+                    else -> (selFx != null && selFx.fx == fx) || (fx == ClipFx.NONE && selFx == null)
+                }
                 Column(
-                    Modifier.clickable { st.updateClip(clip.id) { it.copy(fx = fx) } },
+                    Modifier.clickable { pick(fx, clip) },
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     val shape = RoundedCornerShape(8.dp)
@@ -132,4 +208,21 @@ fun EffectPanel(clip: Clip?, thumb: ImageBitmap?, st: EditorState, onClose: () -
             }
         }
     }
+}
+
+@Composable
+private fun TargetChip(text: String, selected: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(14.dp)
+    Text(
+        text,
+        modifier = Modifier
+            .clip(shape)
+            .background(if (selected) MaterialTheme.colorScheme.primary else Color(0xFF2C2C31))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 5.dp),
+        color = if (selected) MaterialTheme.colorScheme.onPrimary else Color(0xFFCCCCCC),
+        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+        fontSize = 12.sp,
+        maxLines = 1,
+    )
 }

@@ -81,23 +81,8 @@ private fun previewColorMatrix(c: Clip, f: FxFrame): ColorMatrix? {
         )
     }
 
-    when (c.filter) {
-        VidFilter.NORMAL -> Unit
-        VidFilter.BW -> sat(0f)
-        VidFilter.WARM -> scale(1.15f, 1f, 0.88f)
-        VidFilter.COOL -> scale(0.88f, 1f, 1.15f)
-        VidFilter.FADED -> {
-            sat(0.6f)
-            contrast(-0.1f)
-        }
-        VidFilter.VIVID -> {
-            sat(1.45f)
-            contrast(0.1f)
-        }
-        VidFilter.SEPIA -> {
-            sat(0f)
-            scale(1.2f, 1f, 0.75f)
-        }
+    if (c.filter != VidFilter.NORMAL) {
+        cat(ColorMatrix(c.filter.xform(c.filterStrength).colorMatrixArray()))
     }
     if (c.brightness != 0f) bright(c.brightness)
     if (c.contrast != 0f) contrast(c.contrast)
@@ -145,4 +130,14 @@ fun fxColorMatrix(f: FxFrame): ColorMatrix {
         )
     )
     return m
+}
+
+/** Warna efek (saturasi, kilat, dsb.) untuk pemutar video overlay di pratinjau. */
+fun applyOverlayTint(pv: PlayerView, tint: FxFrame) {
+    val tv = pv.videoSurfaceView as? TextureView ?: return
+    if (hasFxColor(tint)) {
+        tv.setLayerPaint(Paint().apply { colorFilter = ColorMatrixColorFilter(fxColorMatrix(tint)) })
+    } else {
+        tv.setLayerPaint(null)
+    }
 }
