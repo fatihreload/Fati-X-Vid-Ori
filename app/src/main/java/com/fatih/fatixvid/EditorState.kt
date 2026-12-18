@@ -6,6 +6,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlin.math.abs
 
+/** Batas terkecil pembesaran video utama (1% = praktis hilang; tidak boleh 0 agar shader tidak membagi nol). */
+const val MIN_CLIP_ZOOM = 0.01f
+
 class EditorState {
     var project by mutableStateOf(Project())
         private set
@@ -252,7 +255,7 @@ class EditorState {
             val nv = KfValue(
                 (v.x + panX).coerceIn(-1f, 1f),
                 (v.y + panY).coerceIn(-1f, 1f),
-                (v.s * zoom).coerceIn(0.2f, 5f),
+                (v.s * zoom).coerceIn(MIN_CLIP_ZOOM, 5f),
                 (((v.r + rotate + 180f) % 360f) + 360f) % 360f - 180f,
             )
             if (c.keyframes.isEmpty()) c.copy(tx = nv.x, ty = nv.y, zoom = nv.s, tilt = nv.r)
