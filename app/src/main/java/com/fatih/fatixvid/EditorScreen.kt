@@ -120,7 +120,7 @@ import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 enum class ToolMenu { ROOT, EDIT, AUDIO, TEXT, OVERLAY, ADJUST, FILTER, RATIO, EFFECT, FXLAYER }
-enum class ToolPanel { SPEED, VOLUME, MUSICVOL, TEXTSTYLE, IMGSIZE, DURATION, TRANSFORM }
+enum class ToolPanel { SPEED, VOLUME, MUSICVOL, TEXTSTYLE, IMGSIZE, DURATION, TRANSFORM, CLIPPOS }
 
 // Tinggi slot panel dibuat tetap supaya pratinjau tidak mengecil/menutup saat panel dibuka-tutup.
 private val PANEL_SLOT_H = 128.dp
@@ -525,8 +525,10 @@ fun EditorScreen() {
                             .aspectRatio(project.aspect)
                             .background(Color.Black)
                             .clipToBounds()
-                            .pointerInput(st.selectedOverlayId) {
-                                val id = st.selectedOverlayId ?: return@pointerInput
+                            .pointerInput(st.selectedOverlayId, st.selectedClipId) {
+                                val oid = st.selectedOverlayId
+                                val cid = st.selectedClipId
+                                if (oid == null && cid == null) return@pointerInput
                                 // Satu jari = geser; dua jari = cubit (ukuran) + putar sekaligus.
                                 awaitEachGesture {
                                     awaitFirstDown(requireUnconsumed = false)
@@ -538,13 +540,23 @@ fun EditorScreen() {
                                             val rot = event.calculateRotation()
                                             val pan = event.calculatePan()
                                             if (zoom != 1f || rot != 0f || pan != Offset.Zero) {
-                                                st.transformOverlay(
-                                                    id,
-                                                    panX = pan.x / size.width * 2f,
-                                                    panY = pan.y / size.height * 2f,
-                                                    zoom = zoom,
-                                                    rotate = rot,
-                                                )
+                                                if (oid != null) {
+                                                    st.transformOverlay(
+                                                        oid,
+                                                        panX = pan.x / size.width * 2f,
+                                                        panY = pan.y / size.height * 2f,
+                                                        zoom = zoom,
+                                                        rotate = rot,
+                                                    )
+                                                } else if (cid != null) {
+                                                    st.transformClip(
+                                                        cid,
+                                                        panX = pan.x / size.width,
+                                                        panY = pan.y / size.height,
+                                                        zoom = zoom,
+                                                        rotate = rot,
+                                                    )
+                                                }
                                                 event.changes.forEach { if (it.positionChanged()) it.consume() }
                                             }
                                         }
@@ -565,6 +577,11 @@ fun EditorScreen() {
                             if (pvClip != null && pvClip.fx != ClipFx.NONE) {
                                 val local = (t - project.offsetOf(curIndex)).coerceAtLeast(0L)
                                 frames += pvClip.fx.frame(local / 1000f)
+                            }
+                            // 1b) geser/zoom/putar video utama (dan keyframe-nya)
+                            if (pvClip != null && pvClip.hasTransform()) {
+                                val local = (t - project.offsetOf(curIndex)).coerceAtLeast(0L)
+                                frames += pvClip.transformFrame(local)
                             }
                             // 2) efek di jalur overlay yang aktif pada waktu ini
                             project.overlays
@@ -646,13 +663,13 @@ fun EditorScreen() {
                             drawIntoCanvas { c ->
                                 project.overlays.sortedBy { it.layer }.forEach { o ->
                                     if (o.kind != OverlayKind.EFFECT && t >= o.startMs && t < o.startMs + o.durationMs) {
-                                        val r = drawOverlayItem(c.nativeCanvas, w, h, o, images, fxAll = fxAllNow, fxOwn = overlayFxOwn(o, t))
+                                        val r = drawOverlayItem(c.nativeCanvas, w, h, o.at(t), images, fxAll = fxAllNow, fxOwn = overlayFxOwn(o, t))
                                         if (r != null && o.id == st.selectedOverlayId) selRect = r
                                     }
                                 }
                             }
                             selRect?.let { r ->
-                                val rot = project.overlays.firstOrNull { it.id == st.selectedOverlayId }?.rotation ?: 0f
+                                val rot = project.overlays.firstOrNull { it.id == st.selectedOverlayId }?.at(t)?.rotation ?: 0f
                                 rotate(rot, pivot = Offset(r.centerX(), r.centerY())) {
                                     drawRect(
                                         color = Color.White,
@@ -679,16 +696,18 @@ fun EditorScreen() {
                     GlyphButton("⛶") { fullscreen = !fullscreen }
                     TimeText(st, total)
                 }
+                Spacer(Modifier.width(44.dp)) // penyeimbang agar tombol putar tetap di tengah
                 GlyphButton(if (isPlaying) "❚❚" else "▶", enabled = project.clips.isNotEmpty(), size = 24.sp) { togglePlay() }
+                val kfOn = st.keyframeAtPlayhead()
+                GlyphButton(
+                    if (kfOn) "◆" else "◇",
+                    enabled = project.clips.isNotEmpty(),
+                    tint = if (kfOn) MaterialTheme.colorScheme.primary else Color.White,
+                ) {
+                    pausePlayback()
+                    st.toggleKeyframe()?.let { notify(it) }
+                }
                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                    GlyphButton("✂", enabled = project.clips.isNotEmpty()) {
-                        pausePlayback()
-                        if (st.selectedOverlayId != null) {
-                            if (!st.splitOverlayAtPlayhead()) notify("Letakkan kepala putar di dalam overlay")
-                        } else if (!st.splitAtPlayhead()) {
-                            notify("Posisi terlalu dekat dengan tepi klip")
-                        }
-                    }
                     GlyphButton("↶", enabled = st.canUndo) { pausePlayback(); st.undo() }
                     GlyphButton("↷", enabled = st.canRedo) { pausePlayback(); st.redo() }
                 }
@@ -773,6 +792,7 @@ fun EditorScreen() {
                                 ToolPanel.IMGSIZE -> "Ukuran gambar"
                                 ToolPanel.DURATION -> "Durasi"
                                 ToolPanel.TRANSFORM -> "Posisi, ukuran & putar"
+                                ToolPanel.CLIPPOS -> "Posisi video"
                             }
                             PanelBox(title, onClose = { panel = null }) {
                                 when (pn) {
@@ -818,14 +838,17 @@ fun EditorScreen() {
                                                 Text("Tebal", fontSize = 13.sp)
                                                 Switch(checked = selOv.bold, onCheckedChange = { b -> st.updateOverlay(selOv.id) { it.copy(bold = b) } })
                                             }
-                                            LabeledSlider("Ukuran", "${selOv.size.roundToInt()}", selOv.size, 30f..200f,
-                                                { v -> st.updateOverlay(selOv.id, live = true) { it.copy(size = v) } }, { st.endLive() })
+                                            LabeledSlider("Ukuran", "${selOv.at(st.timeMs).size.roundToInt()}", selOv.at(st.timeMs).size, 30f..200f,
+                                                { v -> st.setOverlaySize(selOv.id, v) }, { st.endLive() })
                                         }
                                     }
                                     ToolPanel.IMGSIZE -> {
                                         if (selOv == null || selOv.kind == OverlayKind.TEXT) Hint("Pilih gambar atau video di lini masa") else
-                                            LabeledSlider("Ukuran", "${(selOv.size * 100).roundToInt()}%", selOv.size, 0.05f..1f,
-                                                { v -> st.updateOverlay(selOv.id, live = true) { it.copy(size = v) } }, { st.endLive() })
+                                            LabeledSlider("Ukuran", "${(selOv.at(st.timeMs).size * 100).roundToInt()}%", selOv.at(st.timeMs).size, 0.05f..1f,
+                                                { v -> st.setOverlaySize(selOv.id, v) }, { st.endLive() })
+                                    }
+                                    ToolPanel.CLIPPOS -> {
+                                        if (clipTarget == null) Hint("Pilih klip") else ClipTransformPanel(st, clipTarget)
                                     }
                                     ToolPanel.TRANSFORM -> {
                                         if (selOv == null) Hint("Pilih teks atau overlay di lini masa") else TransformPanel(st, selOv)
@@ -874,6 +897,7 @@ fun EditorScreen() {
                                     ToolItem("⏩", "Kecepatan", has, panel == ToolPanel.SPEED) { panel = ToolPanel.SPEED }
                                     ToolItem("🔊", "Volume", has, panel == ToolPanel.VOLUME) { panel = ToolPanel.VOLUME }
                                     ToolItem("⟳", "Putar", has) { clipTarget?.let { c -> st.updateClip(c.id) { it.copy(rotation = (it.rotation + 90) % 360) } } }
+                                    ToolItem("✥", "Posisi", has, panel == ToolPanel.CLIPPOS) { panel = ToolPanel.CLIPPOS }
                                     ToolItem("⇋", "Cermin", has) { clipTarget?.let { c -> st.updateClip(c.id) { it.copy(flipH = !it.flipH) } } }
                                     ToolItem("❐", "Duplikat", has) { clipTarget?.let { st.duplicateClip(it.id) } }
                                 }
@@ -1029,7 +1053,7 @@ private fun TimeText(st: EditorState, total: Long) {
 }
 
 @Composable
-private fun GlyphButton(glyph: String, enabled: Boolean = true, size: TextUnit = 22.sp, onClick: () -> Unit) {
+private fun GlyphButton(glyph: String, enabled: Boolean = true, size: TextUnit = 22.sp, tint: Color = Color.White, onClick: () -> Unit) {
     Box(
         Modifier
             .size(44.dp)
@@ -1037,7 +1061,7 @@ private fun GlyphButton(glyph: String, enabled: Boolean = true, size: TextUnit =
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Text(glyph, fontSize = size, color = if (enabled) Color.White else Color(0x55FFFFFF))
+        Text(glyph, fontSize = size, color = if (enabled) tint else Color(0x55FFFFFF))
     }
 }
 
@@ -1199,11 +1223,13 @@ private fun OverlayVideoView(o: Overlay, st: EditorState, isPlaying: Boolean, fr
                     .requiredSize(wDp, hDp)
                     .graphicsLayer {
                         val f = overlayFxOwn(o, st.timeMs)
-                        rotationZ = o.rotation + f.rot
-                        scaleX = f.scale
-                        scaleY = f.scale
-                        translationX = f.tx * size.width
-                        translationY = f.ty * size.height
+                        val a = o.at(st.timeMs) // posisi/ukuran/putar menurut keyframe
+                        val sc = if (o.size > 0f) a.size / o.size else 1f
+                        rotationZ = a.rotation + f.rot
+                        scaleX = sc * f.scale
+                        scaleY = sc * f.scale
+                        translationX = (a.x - o.x) * frameW.toPx() / 2f + f.tx * frameW.toPx()
+                        translationY = (a.y - o.y) * frameH.toPx() / 2f + f.ty * frameH.toPx()
                     },
                 factory = { ctx ->
                     (LayoutInflater.from(ctx).inflate(R.layout.player_texture, null) as PlayerView).apply {
@@ -1281,9 +1307,42 @@ private fun TransformPanel(st: EditorState, o: Overlay) {
             Text("Putar", fontSize = 12.sp, modifier = Modifier.width(42.dp))
             RepeatButton("⟲", { st.transformOverlay(o.id, rotate = -rotStep) }, done)
             RepeatButton("⟳", { st.transformOverlay(o.id, rotate = rotStep) }, done)
-            Text("${o.rotation.roundToInt()}°", fontSize = 12.sp, modifier = Modifier.width(44.dp), textAlign = TextAlign.Center)
+            Text("${o.at(st.timeMs).rotation.roundToInt()}°", fontSize = 12.sp, modifier = Modifier.width(44.dp), textAlign = TextAlign.Center)
             Spacer(Modifier.weight(1f))
-            TextButton(onClick = { st.updateOverlay(o.id) { it.copy(x = 0f, y = 0f, rotation = 0f) } }) {
+            TextButton(onClick = { st.resetOverlayTransform(o.id) }) {
+                Text("Atur ulang", fontSize = 12.sp)
+            }
+        }
+    }
+}
+
+/** Posisi / zoom / putar video utama (ikut keyframe bila ada). */
+@Composable
+private fun ClipTransformPanel(st: EditorState, c: Clip) {
+    val move = 0.02f
+    val zoomStep = 1.04f
+    val rotStep = 3f
+    val done = { st.endLive() }
+    val idx = st.project.clips.indexOfFirst { it.id == c.id }.coerceAtLeast(0)
+    val v = c.transformAt(st.timeMs - st.project.offsetOf(idx))
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Geser", fontSize = 12.sp, modifier = Modifier.width(42.dp))
+            RepeatButton("◀", { st.transformClip(c.id, panX = -move) }, done)
+            RepeatButton("▶", { st.transformClip(c.id, panX = move) }, done)
+            RepeatButton("▲", { st.transformClip(c.id, panY = -move) }, done)
+            RepeatButton("▼", { st.transformClip(c.id, panY = move) }, done)
+            Spacer(Modifier.weight(1f))
+            RepeatButton("−", { st.transformClip(c.id, zoom = 1f / zoomStep) }, done)
+            RepeatButton("+", { st.transformClip(c.id, zoom = zoomStep) }, done)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Putar", fontSize = 12.sp, modifier = Modifier.width(42.dp))
+            RepeatButton("⟲", { st.transformClip(c.id, rotate = -rotStep) }, done)
+            RepeatButton("⟳", { st.transformClip(c.id, rotate = rotStep) }, done)
+            Text("${v.r.roundToInt()}°  ${(v.s * 100).roundToInt()}%", fontSize = 12.sp, modifier = Modifier.width(88.dp), textAlign = TextAlign.Center)
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = { st.resetClipTransform(c.id) }) {
                 Text("Atur ulang", fontSize = 12.sp)
             }
         }

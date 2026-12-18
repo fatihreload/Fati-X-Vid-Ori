@@ -41,6 +41,12 @@ data class Clip(
     val fade: Float = 0f,         // 0..1
     val vignette: Float = 0f,     // 0..1
     val fx: ClipFx = ClipFx.NONE, // effect animasi (menu Effect)
+    // Transformasi video utama (geser/zoom/putar bebas) + keyframe
+    val tx: Float = 0f,
+    val ty: Float = 0f,
+    val zoom: Float = 1f,
+    val tilt: Float = 0f,
+    val keyframes: List<Keyframe> = emptyList(),
 ) {
     val durationMs: Long get() = ((trimEndMs - trimStartMs) / speed).toLong().coerceAtLeast(1L)
     val displayAspect: Float
@@ -74,6 +80,7 @@ data class Overlay(
     val rotation: Float = 0f,
     val fx: ClipFx = ClipFx.NONE, // EFFECT: efek layer; TEXT/IMAGE/VIDEO: efek yang menempel pada objek itu
     val fxAll: Boolean = false,   // hanya kind = EFFECT: efek layer juga berlaku ke semua teks & overlay
+    val keyframes: List<Keyframe> = emptyList(), // animasi posisi/ukuran/putar
     val layer: Int = 0,           // jalur (lane) overlay di timeline; makin besar = makin di atas saat dirender
 )
 

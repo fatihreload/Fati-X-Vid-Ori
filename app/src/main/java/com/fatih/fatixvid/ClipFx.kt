@@ -164,12 +164,15 @@ void main() {
 """
 
 /** Efek langsung pada klip (waktu dihitung sejak awal klip). */
-class ClipFxEffect(private val fx: ClipFx) : GlEffect {
+class ClipFxEffect(private val fx: ClipFx, private val clip: Clip? = null) : GlEffect {
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram {
         var firstUs = Long.MIN_VALUE
         return FxProgram(useHdr) { us ->
             if (firstUs == Long.MIN_VALUE) firstUs = us
-            fx.frame((us - firstUs) / 1_000_000f)
+            val local = us - firstUs
+            val base = fx.frame(local / 1_000_000f)
+            // transformasi klip (geser/zoom/putar + keyframe) digabung dengan efek animasi
+            if (clip != null && clip.hasTransform()) combineFx(listOf(base, clip.transformFrame(local / 1000L))) else base
         }
     }
 }

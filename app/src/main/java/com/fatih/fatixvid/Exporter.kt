@@ -173,7 +173,7 @@ private class TimelineOverlay(
         val fxAllFrame = overlayFxAll(fxLayers, t)
         val fxOwnFrames = active.map { overlayFxOwn(it, t) }
         val idle = FxFrame()
-        val animated = fxAllFrame != idle || fxOwnFrames.any { it != idle }
+        val animated = fxAllFrame != idle || fxOwnFrames.any { it != idle } || active.any { it.keyframes.isNotEmpty() }
         val key = ArrayList<Long>()
         for (o in active) {
             key.add(o.id)
@@ -186,11 +186,11 @@ private class TimelineOverlay(
         if (key == cacheKey) return cacheBitmap
         val frames = HashMap<Long, Bitmap>()
         for (o in active) {
-            if (o.kind == OverlayKind.VIDEO) frameFor(o, t)?.let { frames[o.id] = it }
+            if (o.kind == OverlayKind.VIDEO) frameFor(o.at(t), t)?.let { frames[o.id] = it }
         }
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
-        active.forEachIndexed { i, o -> drawOverlayItem(canvas, w, h, o, images, frames, fxAllFrame, fxOwnFrames[i]) }
+        active.forEachIndexed { i, o -> drawOverlayItem(canvas, w, h, o.at(t), images, frames, fxAllFrame, fxOwnFrames[i]) }
         cacheKey = key
         cacheBitmap = bmp
         return bmp
@@ -230,7 +230,7 @@ object Exporter {
         if (c.needsLut()) l += SingleColorLut.createFromCube(buildLutCube(c))
         // Pertajam / kejernihan / vinyet lewat shader khusus
         if (c.needsSpatial()) l += SpatialAdjustEffect(c.sharpen, c.clarity, c.vignette)
-        if (c.fx != ClipFx.NONE) l += ClipFxEffect(c.fx)
+        if (c.fx != ClipFx.NONE || c.hasTransform()) l += ClipFxEffect(c.fx, c)
         return l
     }
 

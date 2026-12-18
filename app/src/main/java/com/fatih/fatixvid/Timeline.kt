@@ -321,6 +321,14 @@ private fun ClipBlock(c: Clip, selected: Boolean, thumbs: List<ImageBitmap>?, st
                     }
                 }
             }
+            c.keyframes.forEach { k ->
+                if (k.t in 0..c.durationMs) {
+                    Text(
+                        "◆", fontSize = 10.sp, color = Color(0xFFFFD54A),
+                        modifier = Modifier.align(Alignment.BottomStart).offset(x = (k.t * DP_PER_MS).dp - 5.dp),
+                    )
+                }
+            }
             if (c.speed != 1f || c.volume == 0f) {
                 Text(
                     (if (c.speed != 1f) "${fmtSpeed(c.speed)} " else "") + (if (c.volume == 0f) "🔇" else ""),
@@ -345,7 +353,9 @@ private fun ClipBlock(c: Clip, selected: Boolean, thumbs: List<ImageBitmap>?, st
                     val dMs = dx / pxPerMs * cur.speed
                     st.updateClip(cur.id, live = true) {
                         val minSrc = (300 * it.speed).toLong()
-                        it.copy(trimStartMs = (it.trimStartMs + dMs).toLong().coerceIn(0L, it.trimEndMs - minSrc))
+                        val nt = (it.trimStartMs + dMs).toLong().coerceIn(0L, it.trimEndMs - minSrc)
+                        val dOut = ((nt - it.trimStartMs) / it.speed).toLong()
+                        it.copy(trimStartMs = nt, keyframes = it.keyframes.map { k -> k.copy(t = k.t - dOut) })
                     }
                 },
                 onEnd = { st.endLive() },
@@ -496,6 +506,7 @@ private fun OverlayBar(o: Overlay, st: EditorState) {
                             startMs = cur.startMs + d,
                             durationMs = cur.durationMs - d,
                             srcStartMs = if (isVideo) cur.srcStartMs + d else cur.srcStartMs,
+                            keyframes = cur.keyframes.map { k -> k.copy(t = k.t - d) },
                         )
                     }
                 },
@@ -513,6 +524,14 @@ private fun OverlayBar(o: Overlay, st: EditorState) {
                 },
                 onEnd = { st.endLive() },
             )
+        }
+        o.keyframes.forEach { k ->
+            if (k.t in 0..o.durationMs) {
+                Text(
+                    "◆", fontSize = 10.sp, color = Color(0xFFFFD54A),
+                    modifier = Modifier.align(Alignment.BottomStart).offset(x = (k.t * DP_PER_MS).dp - 5.dp),
+                )
+            }
         }
         Text(
             when (o.kind) {

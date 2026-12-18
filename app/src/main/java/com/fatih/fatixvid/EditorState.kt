@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlin.math.abs
 
 class EditorState {
     var project by mutableStateOf(Project())
@@ -148,7 +149,7 @@ class EditorState {
         val minSrc = (300 * c.speed).toLong()
         if (cut - c.trimStartMs < minSrc || c.trimEndMs - cut < minSrc) return false
         val a = c.copy(trimEndMs = cut)
-        val b = c.copy(id = newId(), trimStartMs = cut)
+        val b = c.copy(id = newId(), trimStartMs = cut, keyframes = c.keyframes.map { it.copy(t = it.t - a.durationMs) })
         edit {
             it.copy(clips = it.clips.toMutableList().apply {
                 removeAt(idx)
@@ -191,17 +192,125 @@ class EditorState {
      * Dipakai gestur cubit di pratinjau dan tombol geser; satu gestur = satu entri undo.
      */
     fun transformOverlay(id: Long, panX: Float = 0f, panY: Float = 0f, zoom: Float = 1f, rotate: Float = 0f) {
-        updateOverlay(id, live = true) { o ->
+        updateOverlay(id, live = true) { o0 ->
+            val o = o0.at(timeMs) // nilai saat ini (beranimasi bila ada keyframe)
             val minS = if (o.kind == OverlayKind.TEXT) 20f else 0.05f
             val maxS = if (o.kind == OverlayKind.TEXT) 400f else 3f
             val rot = (((o.rotation + rotate + 180f) % 360f) + 360f) % 360f - 180f
-            o.copy(
-                x = (o.x + panX).coerceIn(-1f, 1f),
-                y = (o.y + panY).coerceIn(-1f, 1f),
-                size = (o.size * zoom).coerceIn(minS, maxS),
-                rotation = rot,
+            val nv = KfValue(
+                (o.x + panX).coerceIn(-1f, 1f),
+                (o.y + panY).coerceIn(-1f, 1f),
+                (o.size * zoom).coerceIn(minS, maxS),
+                rot,
             )
+            keyedOverlay(o0, nv)
         }
+    }
+
+    /** Tanpa keyframe: ubah nilai dasar. Dengan keyframe: buat/perbarui keyframe di posisi kepala putar. */
+    private fun keyedOverlay(o0: Overlay, nv: KfValue): Overlay =
+        if (o0.keyframes.isEmpty()) o0.copy(x = nv.x, y = nv.y, size = nv.s, rotation = nv.r)
+        else o0.copy(keyframes = upsertKf(o0.keyframes, (timeMs - o0.startMs).coerceIn(0L, o0.durationMs), nv))
+
+    fun setOverlaySize(id: Long, v: Float) {
+        updateOverlay(id, live = true) { o0 ->
+            val o = o0.at(timeMs)
+            keyedOverlay(o0, KfValue(o.x, o.y, v, o.rotation))
+        }
+    }
+
+    fun resetOverlayTransform(id: Long) {
+        updateOverlay(id) { o0 ->
+            val o = o0.at(timeMs)
+            keyedOverlay(o0, KfValue(0f, 0f, o.size, 0f))
+        }
+    }
+
+    // ---- Transformasi video utama ----
+    fun transformClip(id: Long, panX: Float = 0f, panY: Float = 0f, zoom: Float = 1f, rotate: Float = 0f) {
+        val idx = project.clips.indexOfFirst { it.id == id }
+        if (idx < 0) return
+        val offset = project.offsetOf(idx)
+        updateClip(id, live = true) { c ->
+            val local = (timeMs - offset).coerceIn(0L, c.durationMs)
+            val v = c.transformAt(local)
+            val nv = KfValue(
+                (v.x + panX).coerceIn(-1f, 1f),
+                (v.y + panY).coerceIn(-1f, 1f),
+                (v.s * zoom).coerceIn(0.2f, 5f),
+                (((v.r + rotate + 180f) % 360f) + 360f) % 360f - 180f,
+            )
+            if (c.keyframes.isEmpty()) c.copy(tx = nv.x, ty = nv.y, zoom = nv.s, tilt = nv.r)
+            else c.copy(keyframes = upsertKf(c.keyframes, local, nv))
+        }
+    }
+
+    fun resetClipTransform(id: Long) {
+        val idx = project.clips.indexOfFirst { it.id == id }
+        if (idx < 0) return
+        val offset = project.offsetOf(idx)
+        updateClip(id) { c ->
+            val local = (timeMs - offset).coerceIn(0L, c.durationMs)
+            if (c.keyframes.isEmpty()) c.copy(tx = 0f, ty = 0f, zoom = 1f, tilt = 0f)
+            else c.copy(keyframes = upsertKf(c.keyframes, local, KfValue(0f, 0f, 1f, 0f)))
+        }
+    }
+
+    // ---- Keyframe ----
+    /** Indeks klip yang menjadi target keyframe: klip terpilih, atau klip di bawah kepala putar. */
+    private fun keyClipIndex(): Int {
+        val sel = project.clips.indexOfFirst { it.id == selectedClipId }
+        return if (sel >= 0) sel else project.locate(timeMs).first
+    }
+
+    /** True bila kepala putar berada tepat di sebuah keyframe milik objek target (untuk status tombol). */
+    fun keyframeAtPlayhead(): Boolean {
+        val oid = selectedOverlayId
+        if (oid != null) {
+            val o = project.overlays.firstOrNull { it.id == oid } ?: return false
+            if (o.kind == OverlayKind.EFFECT) return false
+            val l = timeMs - o.startMs
+            return o.keyframes.any { abs(it.t - l) <= KF_TOL_MS }
+        }
+        if (project.clips.isEmpty()) return false
+        val idx = keyClipIndex()
+        val l = timeMs - project.offsetOf(idx)
+        return project.clips[idx].keyframes.any { abs(it.t - l) <= KF_TOL_MS }
+    }
+
+    /**
+     * Tombol keyframe: tambah keyframe (menyimpan posisi/ukuran/putar saat ini) atau hapus bila sudah ada di posisi ini.
+     * Mengembalikan pesan kesalahan, atau null bila berhasil.
+     */
+    fun toggleKeyframe(): String? {
+        val oid = selectedOverlayId
+        if (oid != null) {
+            val o = project.overlays.firstOrNull { it.id == oid } ?: return "Pilih teks, overlay, atau klip"
+            if (o.kind == OverlayKind.EFFECT) return "Keyframe tidak tersedia untuk efek"
+            if (timeMs < o.startMs || timeMs > o.startMs + o.durationMs) return "Letakkan kepala putar di dalam objek"
+            val l = timeMs - o.startMs
+            val existing = o.keyframes.firstOrNull { abs(it.t - l) <= KF_TOL_MS }
+            if (existing != null) {
+                updateOverlay(o.id) { it.copy(keyframes = it.keyframes - existing) }
+            } else {
+                val v = o.at(timeMs)
+                updateOverlay(o.id) { it.copy(keyframes = upsertKf(it.keyframes, l, KfValue(v.x, v.y, v.size, v.rotation))) }
+            }
+            return null
+        }
+        if (project.clips.isEmpty()) return "Tambahkan video terlebih dahulu"
+        val idx = keyClipIndex()
+        val c = project.clips[idx]
+        val l = timeMs - project.offsetOf(idx)
+        if (l < 0L || l > c.durationMs) return "Letakkan kepala putar di dalam klip"
+        val existing = c.keyframes.firstOrNull { abs(it.t - l) <= KF_TOL_MS }
+        if (existing != null) {
+            updateClip(c.id) { it.copy(keyframes = it.keyframes - existing) }
+        } else {
+            val v = c.transformAt(l)
+            updateClip(c.id) { it.copy(keyframes = upsertKf(it.keyframes, l, v)) }
+        }
+        return null
     }
 
     fun deleteOverlay(id: Long) {
@@ -218,6 +327,7 @@ class EditorState {
             startMs = t,
             durationMs = o.startMs + o.durationMs - t,
             srcStartMs = o.srcStartMs + (t - o.startMs),
+            keyframes = o.keyframes.map { it.copy(t = it.t - (t - o.startMs)) },
         )
         edit { p -> p.copy(overlays = p.overlays.flatMap { x -> if (x.id == o.id) listOf(a, b) else listOf(x) }) }
         selectedOverlayId = b.id
