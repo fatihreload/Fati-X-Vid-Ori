@@ -3,6 +3,8 @@
 Editor video Android (Kotlin + Jetpack Compose + Media3) dengan tampilan bergaya CapCut.
 
 ## Fitur
+- **Dashboard utama** (Dashboard.kt): layar pertama sebelum mengedit. Tombol **Buat Proyek**, **Edit Video** (mulai cepat dengan rasio asli), **Edit Foto** (belum tersedia, tampil "Segera hadir"), dan jalan pintas format populer (TikTok/Reels 9:16, YouTube 16:9, Instagram 1:1, Feed 4:5)
+- **Proyek Baru** (ProjectSetup.kt): pilih **rasio**, **frame rate** (24/25/30/50/60), **resolusi** (480p, 720p, 1080p, 2K, 4K) dan **warna latar** (12 warna siap pakai + warna kustom RGB) dengan pratinjau kanvas langsung. Warna latar tampil saat video diperkecil/digeser, di pratinjau dan hasil ekspor. fps diterapkan saat ekspor (hanya menurunkan, tidak bisa melebihi fps video sumber)
 - Timeline multi-klip dengan thumbnail, kepala putar tetap, geser untuk mencari posisi
 - Potong dengan menyeret pegangan di tepi klip, Bagi di posisi kepala putar
 - **Kurva kecepatan** untuk video utama (Edit > Kurva): grafik kecepatan 0.1x - 10x sepanjang klip; ketuk untuk menambah titik, seret untuk mengubah, hapus titik, plus pola Montase, Pahlawan, Peluru, Lompat potong, Kilat masuk/keluar. Pratinjau mengikuti kurva saat diputar; ekspor memecah klip menjadi potongan berkecepatan tetap (SpeedCurve.kt, CurveUi.kt)
@@ -20,7 +22,7 @@ Editor video Android (Kotlin + Jetpack Compose + Media3) dengan tampilan bergaya
 - Filter gaya CapCut (menu Filter): 60+ filter dalam kategori Unggulan, Sinema, Potret, Pemandangan, Vintage, Hitam Putih, Natal, Tahun Baru; grid thumbnail 4 kolom dengan gambar contoh, pencarian, favorit (☆/🔖) dan slider intensitas. Pratinjau (ColorMatrix) dan ekspor (tabel warna 3D) memakai rumus yang sama (Filters.kt)
 - Rasio proyek: Asli, 9:16, 16:9, 1:1, 4:5, 3:4
 - Undo / Redo
-- Ekspor MP4 480p/720p/1080p ke `Movies/Fati-X Vid`
+- Ekspor MP4 480p/720p/1080p/2K/4K, 24-60 fps ke `Movies/Fati-X Vid`
 
 ## Build lewat GitHub
 1. Upload seluruh isi folder ini ke repository GitHub (termasuk folder `.github`).

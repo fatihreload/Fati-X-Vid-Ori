@@ -3,6 +3,7 @@
 package com.fatih.fatixvid
 
 import android.graphics.Bitmap
+import androidx.activity.compose.BackHandler
 import android.net.Uri
 import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.ui.layout.ContentScale
@@ -153,11 +154,11 @@ private fun mainFxFrame(p: Project, idx: Int, t: Long): FxFrame {
 }
 
 @Composable
-fun EditorScreen() {
+fun EditorScreen(settings: ProjectSettings = ProjectSettings(), onClose: (() -> Unit)? = null) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    val st = remember { EditorState() }
+    val st = remember { EditorState(settings) }
     val snackbar = remember { SnackbarHostState() }
     val scroll = rememberScrollState()
     val pxPerMs = with(density) { DP_PER_MS.dp.toPx() }
@@ -172,7 +173,8 @@ fun EditorScreen() {
     var eyedrop by remember { mutableStateOf(false) } // mode pipet warna chroma key di pratinjau
     var textDialog by remember { mutableStateOf<TextDialog?>(null) }
     var showExport by remember { mutableStateOf(false) }
-    var exportRes by remember { mutableIntStateOf(720) }
+    var exportRes by remember { mutableIntStateOf(settings.resolution) }
+    var confirmClose by remember { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(0f) }
     var exportJob by remember { mutableStateOf<Job?>(null) }
@@ -703,6 +705,15 @@ fun EditorScreen() {
         }
     }
 
+    // Tombol kembali: keluar layar penuh dulu, lalu kembali ke dashboard (dengan konfirmasi bila sudah ada klip)
+    BackHandler(enabled = onClose != null && !exporting) {
+        when {
+            fullscreen -> fullscreen = false
+            st.project.clips.isEmpty() -> onClose?.invoke()
+            else -> confirmClose = true
+        }
+    }
+
     val clipTarget = project.clips.firstOrNull { it.id == st.selectedClipId } ?: project.clips.getOrNull(curIndex)
     val selOv = project.overlays.firstOrNull { it.id == st.selectedOverlayId }
 
@@ -729,6 +740,11 @@ fun EditorScreen() {
                     .padding(horizontal = 14.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (onClose != null) {
+                    GlyphButton("\u2190", enabled = !exporting) {
+                        if (st.project.clips.isEmpty()) onClose() else confirmClose = true
+                    }
+                }
                 Text("Fati-X Vid", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.weight(1f))
                 Button(
@@ -762,7 +778,7 @@ fun EditorScreen() {
                     BoxWithConstraints(
                         Modifier
                             .aspectRatio(project.aspect)
-                            .background(Color.Black)
+                            .background(Color(project.bgColor))
                             .clipToBounds()
                             .pointerInput(st.selectedOverlayId, st.selectedClipId, eyedrop) {
                                 if (eyedrop) {
@@ -1344,17 +1360,46 @@ fun EditorScreen() {
                 Column {
                     Text("Resolusi (sisi terpendek)", fontSize = 13.sp)
                     Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(480, 720, 1080).forEach { r ->
-                            FilterChip(selected = exportRes == r, onClick = { exportRes = r }, label = { Text("${r}p") })
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        RESOLUTION_OPTIONS.forEach { r ->
+                            FilterChip(selected = exportRes == r, onClick = { exportRes = r }, label = { Text(resolutionLabel(r)) })
                         }
                     }
+                    if (exportRes >= 1440) {
+                        Spacer(Modifier.height(4.dp))
+                        Text("2K/4K tidak didukung semua perangkat. Jika ekspor gagal, turunkan resolusi.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text("Frame rate (fps)", fontSize = 13.sp)
                     Spacer(Modifier.height(8.dp))
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FPS_OPTIONS.forEach { f ->
+                            FilterChip(selected = project.fps == f, onClick = { st.setFps(f) }, label = { Text("$f") })
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text("fps tidak bisa lebih tinggi dari video sumber.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(10.dp))
                     Text("Durasi ${fmtTime(total)}  -  ${project.ratio.label}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             },
             confirmButton = { TextButton(onClick = { startExport() }) { Text("Mulai") } },
             dismissButton = { TextButton(onClick = { showExport = false }) { Text("Batal") } },
+        )
+    }
+
+    if (confirmClose) {
+        AlertDialog(
+            onDismissRequest = { confirmClose = false },
+            title = { Text("Kembali ke dashboard?") },
+            text = { Text("Proyek ini belum disimpan dan akan hilang jika Anda keluar.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClose = false
+                    onClose?.invoke()
+                }) { Text("Keluar") }
+            },
+            dismissButton = { TextButton(onClick = { confirmClose = false }) { Text("Lanjut mengedit") } },
         )
     }
 

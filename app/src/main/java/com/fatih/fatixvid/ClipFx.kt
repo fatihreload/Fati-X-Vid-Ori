@@ -148,6 +148,7 @@ uniform float uAngle;
 uniform float uSat;
 uniform vec3 uGain;
 uniform float uWhite;
+uniform vec3 uBg;
 varying vec2 vUv;
 void main() {
   vec2 p = (vUv - 0.5) * uSize - vec2(uShift.x, -uShift.y) * uSize;
@@ -155,19 +156,26 @@ void main() {
   float s = sin(uAngle);
   p = vec2(c * p.x - s * p.y, s * p.x + c * p.y) / uScale;
   vec2 uv = p / uSize + 0.5;
+  bool inside = uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0;
   vec3 col = vec3(0.0);
-  if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) col = texture2D(uTexSampler, uv).rgb;
+  if (inside) col = texture2D(uTexSampler, uv).rgb;
   float l = dot(col, vec3(0.213, 0.715, 0.072));
   col = mix(vec3(l), col, uSat) * uGain;
-  gl_FragColor = vec4(mix(clamp(col, 0.0, 1.0), vec3(1.0), uWhite), 1.0);
+  vec3 outCol = inside ? clamp(col, 0.0, 1.0) : uBg;
+  gl_FragColor = vec4(mix(outCol, vec3(1.0), uWhite), 1.0);
 }
 """
 
 /** Efek langsung pada klip (waktu dihitung sejak awal klip). */
-class ClipFxEffect(private val fx: ClipFx, private val clip: Clip? = null, private val offsetMs: Long = 0L) : GlEffect {
+class ClipFxEffect(
+    private val fx: ClipFx,
+    private val clip: Clip? = null,
+    private val offsetMs: Long = 0L,
+    private val bgColor: Int = DEFAULT_BG_COLOR,
+) : GlEffect {
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram {
         var firstUs = Long.MIN_VALUE
-        return FxProgram(useHdr) { us ->
+        return FxProgram(useHdr, colorToRgb(bgColor)) { us ->
             if (firstUs == Long.MIN_VALUE) firstUs = us
             // offsetMs: waktu mulai potongan ini di dalam klip (ekspor kurva kecepatan memecah klip jadi beberapa potongan)
             val local = us - firstUs + offsetMs * 1000L
@@ -195,7 +203,14 @@ class TimelineFxEffect(items: List<Overlay>) : GlEffect {
         }
 }
 
-private class FxProgram(useHdr: Boolean, private val frameAt: (Long) -> FxFrame) : BaseGlShaderProgram(useHdr, 1) {
+private fun colorToRgb(c: Int): FloatArray =
+    floatArrayOf(((c shr 16) and 0xFF) / 255f, ((c shr 8) and 0xFF) / 255f, (c and 0xFF) / 255f)
+
+private class FxProgram(
+    useHdr: Boolean,
+    private val bg: FloatArray = floatArrayOf(0f, 0f, 0f),
+    private val frameAt: (Long) -> FxFrame,
+) : BaseGlShaderProgram(useHdr, 1) {
     private val program: GlProgram = try {
         GlProgram(FX_VERTEX, FX_FRAGMENT)
     } catch (e: Exception) {
@@ -230,6 +245,7 @@ private class FxProgram(useHdr: Boolean, private val frameAt: (Long) -> FxFrame)
             program.setFloatUniform("uSat", f.sat)
             program.setFloatsUniform("uGain", floatArrayOf(f.r, f.g, f.b))
             program.setFloatUniform("uWhite", f.white)
+            program.setFloatsUniform("uBg", bg)
             program.bindAttributesAndUniforms()
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
         } catch (e: Exception) {

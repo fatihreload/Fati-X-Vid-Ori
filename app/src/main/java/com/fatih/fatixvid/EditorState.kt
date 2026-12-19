@@ -9,8 +9,15 @@ import kotlin.math.abs
 /** Batas terkecil pembesaran video utama (1% = praktis hilang; tidak boleh 0 agar shader tidak membagi nol). */
 const val MIN_CLIP_ZOOM = 0.01f
 
-class EditorState {
-    var project by mutableStateOf(Project())
+class EditorState(settings: ProjectSettings = ProjectSettings()) {
+    var project by mutableStateOf(
+        Project(
+            ratio = settings.ratio,
+            fps = settings.fps,
+            resolution = settings.resolution,
+            bgColor = settings.bgColor,
+        )
+    )
         private set
     private var selClip by mutableStateOf<Long?>(null)
     private var selOverlay by mutableStateOf<Long?>(null)
@@ -435,5 +442,13 @@ class EditorState {
     // ---- Rasio ----
     fun setRatio(r: Ratio) {
         edit { it.copy(ratio = r) }
+    }
+
+    fun setFps(v: Int) {
+        edit { it.copy(fps = v) }
+    }
+
+    fun setBackground(color: Int) {
+        edit { it.copy(bgColor = color) }
     }
 }

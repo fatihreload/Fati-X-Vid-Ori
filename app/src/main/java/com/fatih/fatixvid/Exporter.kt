@@ -30,6 +30,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.Brightness
 import androidx.media3.effect.Contrast
+import androidx.media3.effect.FrameDropEffect
 import androidx.media3.effect.HslAdjustment
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.Presentation
@@ -216,7 +217,7 @@ private class TimelineOverlay(
 object Exporter {
 
     /** Efek visual satu klip (chroma key, rotasi, cermin, filter, penyesuaian). Kecepatan ditambahkan hanya saat ekspor. */
-    fun clipVisualEffects(c: Clip, outOffsetMs: Long = 0L): List<Effect> {
+    fun clipVisualEffects(c: Clip, outOffsetMs: Long = 0L, bgColor: Int = DEFAULT_BG_COLOR): List<Effect> {
         val l = mutableListOf<Effect>()
         // Chroma key lebih dulu, pada warna asli video
         if (c.chroma.enabled) l += ChromaKeyEffect(c.chroma)
@@ -237,7 +238,7 @@ object Exporter {
         if (c.needsLut()) l += SingleColorLut.createFromCube(buildLutCube(c))
         // Pertajam / kejernihan / vinyet lewat shader khusus
         if (c.needsSpatial()) l += SpatialAdjustEffect(c.sharpen, c.clarity, c.vignette)
-        if (c.fx != ClipFx.NONE || c.hasTransform()) l += ClipFxEffect(c.fx, c, outOffsetMs)
+        if (c.fx != ClipFx.NONE || c.hasTransform()) l += ClipFxEffect(c.fx, c, outOffsetMs, bgColor)
         return l
     }
 
@@ -281,7 +282,9 @@ object Exporter {
                         }
                     }
                     if (!allMuted && c.volume != 1f) audio += volumeProcessor(c.volume)
-                    videoEffects += clipVisualEffects(c, seg.outStartMs)
+                    videoEffects += clipVisualEffects(c, seg.outStartMs, p.bgColor)
+                    // Frame rate proyek: membuang frame berlebih bila video sumber lebih cepat dari target
+                    if (p.fps in 1..120) videoEffects += FrameDropEffect.createDefaultFrameDropEffect(p.fps.toFloat())
                     EditedMediaItem.Builder(mediaItem)
                         .setRemoveAudio(allMuted)
                         .setEffects(Effects(audio, videoEffects))

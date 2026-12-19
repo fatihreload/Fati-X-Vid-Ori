@@ -129,11 +129,53 @@ data class AudioClip(
     val durationMs: Long get() = (trimEndMs - trimStartMs).coerceAtLeast(1L)
 }
 
+/** Pilihan frame rate proyek. */
+val FPS_OPTIONS = listOf(24, 25, 30, 50, 60)
+
+/** Pilihan resolusi proyek (sisi terpendek, dalam piksel). */
+val RESOLUTION_OPTIONS = listOf(480, 720, 1080, 1440, 2160)
+
+fun resolutionLabel(shortSide: Int): String = when (shortSide) {
+    1440 -> "2K"
+    2160 -> "4K"
+    else -> "${shortSide}p"
+}
+
+val DEFAULT_BG_COLOR: Int = 0xFF000000.toInt()
+
+/** Pengaturan awal proyek yang dipilih di layar "Proyek Baru" sebelum masuk ke editor. */
+data class ProjectSettings(
+    val ratio: Ratio = Ratio.ORIGINAL,
+    val fps: Int = 30,
+    val resolution: Int = 1080,
+    val bgColor: Int = DEFAULT_BG_COLOR,
+)
+
+/** Ukuran keluaran (lebar, tinggi) untuk rasio dan sisi terpendek tertentu; null bila rasio mengikuti video. */
+fun outputSize(ratio: Ratio, shortSide: Int): Pair<Int, Int>? {
+    val a = ratio.value ?: return null
+    var w: Int
+    var h: Int
+    if (a >= 1f) {
+        h = shortSide
+        w = Math.round(shortSide * a)
+    } else {
+        w = shortSide
+        h = Math.round(shortSide / a)
+    }
+    w = (w / 2) * 2
+    h = (h / 2) * 2
+    return w to h
+}
+
 data class Project(
     val clips: List<Clip> = emptyList(),
     val overlays: List<Overlay> = emptyList(),
     val audios: List<AudioClip> = emptyList(),
     val ratio: Ratio = Ratio.ORIGINAL,
+    val fps: Int = 30,
+    val resolution: Int = 1080,
+    val bgColor: Int = DEFAULT_BG_COLOR,
 ) {
     val totalMs: Long get() = clips.sumOf { it.durationMs }
     val audioTotalMs: Long get() = audios.sumOf { it.durationMs }
