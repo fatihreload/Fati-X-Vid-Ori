@@ -123,7 +123,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 enum class ToolMenu { ROOT, EDIT, AUDIO, TEXT, OVERLAY, ADJUST, FILTER, RATIO, EFFECT, FXLAYER, CHROMA }
-enum class ToolPanel { SPEED, VOLUME, MUSICVOL, TEXTSTYLE, IMGSIZE, DURATION, TRANSFORM, CLIPPOS }
+enum class ToolPanel { SPEED, VOLUME, MUSICVOL, TEXTSTYLE, IMGSIZE, DURATION, TRANSFORM, CLIPPOS, RHYTHM }
 
 // Tinggi slot panel dibuat tetap supaya pratinjau tidak mengecil/menutup saat panel dibuka-tutup.
 private val PANEL_SLOT_H = 128.dp
@@ -162,6 +162,9 @@ fun EditorScreen() {
     var expectedScroll by remember { mutableIntStateOf(-1) }
     val thumbs = remember { mutableStateMapOf<String, List<ImageBitmap>>() }
     val images = remember { mutableStateMapOf<String, Bitmap>() }
+    var rhythmStyle by remember { mutableStateOf(RhythmStyle.POP) }
+    var rhythmBpm by remember { mutableFloatStateOf(RhythmStyle.POP.defaultBpm.toFloat()) }
+    var rhythmBusy by remember { mutableStateOf(false) }
 
     val project = st.project
     val total = project.totalMs
@@ -367,6 +370,47 @@ fun EditorScreen() {
         textDialog = TextDialog(null, "")
     }
 
+    /**
+     * Irama otomatis: menyintesis irama sesuai gaya & tempo yang dipilih, lalu memasangnya di trek audio.
+     * - Potongan irama otomatis terpilih: diganti variasi baru dengan durasi & volume yang sama ("Acak ulang").
+     * - Selain itu: mengisi sisa trek audio (setelah audio yang sudah ada) sampai akhir video.
+     */
+    fun generateRhythm() {
+        if (rhythmBusy) return
+        val p = st.project
+        if (p.clips.isEmpty()) {
+            notify("Tambahkan video terlebih dahulu")
+            return
+        }
+        val old = st.selectedAudio?.takeIf { it.generated }
+        val wanted = old?.durationMs ?: (p.totalMs - p.audioTotalMs)
+        if (wanted < RhythmStore.MIN_MS) {
+            notify("Trek audio sudah menutupi seluruh video. Pangkas atau hapus audio dulu")
+            return
+        }
+        val style = rhythmStyle
+        val bpm = rhythmBpm.roundToInt()
+        rhythmBusy = true
+        pausePlayback()
+        scope.launch {
+            var message: String
+            try {
+                // seed acak: setiap tekan menghasilkan variasi baru (nada dasar, akor, melodi)
+                val r = RhythmStore.create(context, style, bpm, wanted, System.nanoTime())
+                val clip = AudioClip(st.newId(), r.uri, r.name, r.durationMs, volume = old?.volume ?: 1f, generated = true)
+                if (old != null) st.replaceAudio(old.id, clip) else st.addAudio(clip)
+                message = "${r.name} ditambahkan (${fmtTime(r.durationMs)})"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                message = "Gagal menghasilkan irama: ${e.message ?: "kesalahan tidak diketahui"}"
+            } finally {
+                rhythmBusy = false // dibuka sebelum snackbar tampil: showSnackbar menunggu sampai pesan hilang
+            }
+            notify(message)
+        }
+    }
+
     fun startExport() {
         showExport = false
         exporting = true
@@ -394,6 +438,11 @@ fun EditorScreen() {
                 exporting = false
             }
         }
+    }
+
+    // Irama otomatis dari sesi sebelumnya tidak dipakai lagi (proyek tidak disimpan antar sesi)
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) { RhythmStore.clear(context) }
     }
 
     // ---------- Pemutar ----------
@@ -889,6 +938,7 @@ fun EditorScreen() {
                                 ToolPanel.DURATION -> "Durasi"
                                 ToolPanel.TRANSFORM -> "Posisi, ukuran & putar"
                                 ToolPanel.CLIPPOS -> "Posisi video"
+                                ToolPanel.RHYTHM -> "Irama otomatis"
                             }
                             PanelBox(title, onClose = { panel = null }) {
                                 when (pn) {
@@ -908,6 +958,20 @@ fun EditorScreen() {
                                         if (clipTarget == null) Hint("Pilih klip") else
                                             LabeledSlider("Volume", "${(clipTarget.volume * 100).roundToInt()}%", clipTarget.volume, 0f..2f,
                                                 { v -> st.updateClip(clipTarget.id, live = true) { it.copy(volume = v) } }, { st.endLive() })
+                                    }
+                                    ToolPanel.RHYTHM -> {
+                                        RhythmControls(
+                                            style = rhythmStyle,
+                                            bpm = rhythmBpm,
+                                            busy = rhythmBusy,
+                                            replacing = st.selectedAudio?.generated == true,
+                                            onStyle = { s ->
+                                                rhythmStyle = s
+                                                rhythmBpm = s.defaultBpm.toFloat()
+                                            },
+                                            onBpm = { rhythmBpm = it },
+                                            onGenerate = { generateRhythm() },
+                                        )
                                     }
                                     ToolPanel.MUSICVOL -> {
                                         val a = st.selectedAudio
@@ -1003,6 +1067,7 @@ fun EditorScreen() {
                                     val sa = st.selectedAudio
                                     ToolItem("‹", "Kembali") { menu = ToolMenu.ROOT; panel = null }
                                     ToolItem("♪", "Tambah audio") { pickAudio() }
+                                    ToolItem("🥁", "Irama", project.clips.isNotEmpty(), panel == ToolPanel.RHYTHM) { panel = ToolPanel.RHYTHM }
                                     ToolItem("✂", "Bagi", project.audios.isNotEmpty()) {
                                         pausePlayback()
                                         if (!st.splitAudioAtPlayhead()) notify("Letakkan kepala putar di dalam audio, tidak terlalu dekat tepi")

@@ -97,6 +97,7 @@ data class AudioClip(
     val trimStartMs: Long = 0L,
     val trimEndMs: Long = sourceMs,
     val volume: Float = 1f,
+    val generated: Boolean = false, // true = irama yang dihasilkan otomatis (RhythmStore); bisa diganti lewat "Acak ulang"
 ) {
     val durationMs: Long get() = (trimEndMs - trimStartMs).coerceAtLeast(1L)
 }

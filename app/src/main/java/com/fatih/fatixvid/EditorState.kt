@@ -48,6 +48,12 @@ class EditorState {
         selectAudio(a.id)
     }
 
+    /** Mengganti satu potongan audio dengan [a] di posisi yang sama (satu entri undo) dan memilihnya. */
+    fun replaceAudio(oldId: Long, a: AudioClip) {
+        edit { it.copy(audios = it.audios.map { x -> if (x.id == oldId) a else x }) }
+        selectAudio(a.id)
+    }
+
     fun deleteAudio(id: Long) {
         edit { it.copy(audios = it.audios.filter { a -> a.id != id }) }
         if (selectedAudioId == id) selectedAudioId = null
