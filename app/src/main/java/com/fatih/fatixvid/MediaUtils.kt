@@ -104,6 +104,19 @@ object MediaUtils {
         return uri.lastPathSegment ?: "Audio"
     }
 
+    /** Apakah berkas video [uri] punya trek suara. */
+    suspend fun hasAudio(context: Context, uri: Uri): Boolean = withContext(Dispatchers.IO) {
+        val r = MediaMetadataRetriever()
+        try {
+            r.setDataSource(context, uri)
+            r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes"
+        } catch (e: Exception) {
+            false
+        } finally {
+            r.release()
+        }
+    }
+
     suspend fun audioDuration(context: Context, uri: Uri): Long = withContext(Dispatchers.IO) {
         val r = MediaMetadataRetriever()
         try {

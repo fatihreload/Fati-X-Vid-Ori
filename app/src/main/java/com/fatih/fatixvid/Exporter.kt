@@ -310,6 +310,7 @@ object Exporter {
                         )
                         .build()
                     audioItems += EditedMediaItem.Builder(audioMedia)
+                        .setRemoveVideo(true) // audio yang dipisah dari video memakai berkas video, ambil suaranya saja
                         .setEffects(Effects(if (a.volume != 1f) listOf(volumeProcessor(a.volume)) else emptyList(), emptyList()))
                         .build()
                     remaining -= dur

@@ -63,12 +63,13 @@ object ProjectStore {
 
     fun save(ctx: Context, id: String, name: String, createdAt: Long, p: Project) {
         val media = mediaDir(ctx, id)
-        // Salin irama otomatis dari cache ke folder media proyek
+        val cacheRhythm = File(ctx.cacheDir, "rhythm").canonicalPath
+        // Salin irama otomatis dan jeda hening dari cache ke folder media proyek
         val audios = p.audios.map { a ->
             val path = a.uri.path
-            if (a.generated && a.uri.scheme == "file" && path != null) {
+            if (a.uri.scheme == "file" && path != null && File(path).parentFile?.canonicalPath == cacheRhythm) {
                 val src = File(path)
-                if (!src.exists() || src.parentFile?.canonicalPath == media.canonicalPath) {
+                if (!src.exists()) {
                     a
                 } else {
                     media.mkdirs()
@@ -104,7 +105,11 @@ object ProjectStore {
         }
 
         // Bersihkan irama lama yang tidak dipakai lagi
-        val used = saved.audios.filter { it.generated }.mapNotNull { it.uri.path?.let { p2 -> File(p2).name } }.toSet()
+        val used = saved.audios
+            .mapNotNull { it.uri.path?.let { p2 -> File(p2) } }
+            .filter { it.parentFile?.canonicalPath == media.canonicalPath }
+            .map { it.name }
+            .toSet()
         media.listFiles()?.forEach { if (it.name !in used) it.delete() }
     }
 

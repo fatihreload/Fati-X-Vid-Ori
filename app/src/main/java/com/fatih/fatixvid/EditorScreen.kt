@@ -759,6 +759,50 @@ fun EditorScreen(session: EditorSession, onClose: (() -> Unit)? = null) {
     }
 
     val clipTarget = project.clips.firstOrNull { it.id == st.selectedClipId } ?: project.clips.getOrNull(curIndex)
+
+    /** Pisahkan audio klip terpilih ke trek audio, lalu bisukan klipnya. */
+    fun separateAudio() {
+        val c = clipTarget
+        if (c == null) {
+            notify("Pilih klip video dulu")
+            return
+        }
+        pausePlayback()
+        if (c.speed != 1f || c.speedCurve.isNotEmpty()) {
+            notify("Kembalikan kecepatan klip ke 1x dulu sebelum memisahkan audio")
+            return
+        }
+        val start = st.project.offsetOf(st.project.clips.indexOfFirst { it.id == c.id })
+        val audioEnd = st.project.audioTotalMs
+        if (audioEnd > start + 50L) {
+            notify("Trek audio sudah terisi di posisi klip ini. Hapus atau pangkas audio itu dulu")
+            return
+        }
+        val gap = start - audioEnd
+        if (gap > RhythmStore.MAX_MS) {
+            notify("Jarak ke klip ini terlalu jauh dari akhir trek audio. Pisahkan audio klip sebelumnya dulu")
+            return
+        }
+        scope.launch {
+            if (!MediaUtils.hasAudio(context, c.uri)) {
+                snackbar.showSnackbar("Klip ini tidak punya suara")
+                return@launch
+            }
+            val list = mutableListOf<AudioClip>()
+            if (gap >= 50L) {
+                val r = RhythmStore.createSilence(context, gap)
+                list += AudioClip(st.newId(), r.uri, r.name, r.durationMs)
+            }
+            val name = "Audio: " + MediaUtils.displayName(context, c.uri)
+            list += AudioClip(
+                st.newId(), c.uri, name, c.sourceMs,
+                trimStartMs = c.trimStartMs, trimEndMs = c.trimEndMs,
+                volume = if (c.volume > 0f) c.volume else 1f,
+            )
+            st.separateAudio(c.id, list)
+            snackbar.showSnackbar("Audio dipisah. Klip video dibisukan")
+        }
+    }
     val selOv = project.overlays.firstOrNull { it.id == st.selectedOverlayId }
 
     // Pemutar audio per potongan (tidak menggambar apa pun)
@@ -1315,6 +1359,7 @@ fun EditorScreen(session: EditorSession, onClose: (() -> Unit)? = null) {
                                     ToolItem("⏩", "Kecepatan", has, panel == ToolPanel.SPEED) { panel = ToolPanel.SPEED }
                                     ToolItem("∿", "Kurva", has) { pausePlayback(); panel = null; menu = ToolMenu.CURVE }
                                     ToolItem("🔊", "Volume", has, panel == ToolPanel.VOLUME) { panel = ToolPanel.VOLUME }
+                                    ToolItem("♫", "Pisah audio", has) { separateAudio() }
                                     ToolItem("⟳", "Putar", has) { clipTarget?.let { c -> st.updateClip(c.id) { it.copy(rotation = (it.rotation + 90) % 360) } } }
                                     ToolItem("✥", "Posisi", has, panel == ToolPanel.CLIPPOS) { panel = ToolPanel.CLIPPOS }
                                     ToolItem("⇋", "Cermin", has) { clipTarget?.let { c -> st.updateClip(c.id) { it.copy(flipH = !it.flipH) } } }
@@ -1331,6 +1376,7 @@ fun EditorScreen(session: EditorSession, onClose: (() -> Unit)? = null) {
                                     }
                                     ToolItem("✕", "Hapus", sa != null) { sa?.let { st.deleteAudio(it.id) } }
                                     ToolItem("🔊", "Volume audio", sa != null, panel == ToolPanel.MUSICVOL) { panel = ToolPanel.MUSICVOL }
+                                    ToolItem("♫", "Pisah audio", clipTarget != null) { separateAudio() }
                                     ToolItem("🔇", "Bisukan video", project.clips.isNotEmpty()) {
                                         st.edit { pr ->
                                             val mute = pr.clips.any { it.volume > 0f }
@@ -1779,6 +1825,10 @@ private fun AudioSegmentPlayer(a: AudioClip, startMs: Long, st: EditorState, isP
             }
             if (p == null) {
                 p = ExoPlayer.Builder(context).setLoadControl(smallLoadControl()).build().apply {
+                    // Audio yang dipisah dari video memakai berkas video: hanya putar suaranya
+                    trackSelectionParameters = trackSelectionParameters.buildUpon()
+                        .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_VIDEO, true)
+                        .build()
                     setMediaItem(MediaItem.fromUri(a.uri))
                     prepare()
                     playWhenReady = false

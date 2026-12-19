@@ -55,6 +55,18 @@ class EditorState(settings: ProjectSettings = ProjectSettings()) {
         selectAudio(a.id)
     }
 
+    /** Memisahkan audio klip [clipId]: klip dibisukan dan [newAudios] masuk ke trek audio (satu entri undo). */
+    fun separateAudio(clipId: Long, newAudios: List<AudioClip>) {
+        if (newAudios.isEmpty()) return
+        edit { p ->
+            p.copy(
+                clips = p.clips.map { if (it.id == clipId) it.copy(volume = 0f) else it },
+                audios = p.audios + newAudios,
+            )
+        }
+        selectAudio(newAudios.last().id)
+    }
+
     /** Mengganti satu potongan audio dengan [a] di posisi yang sama (satu entri undo) dan memilihnya. */
     fun replaceAudio(oldId: Long, a: AudioClip) {
         edit { it.copy(audios = it.audios.map { x -> if (x.id == oldId) a else x }) }
