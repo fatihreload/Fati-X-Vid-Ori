@@ -451,4 +451,22 @@ class EditorState(settings: ProjectSettings = ProjectSettings()) {
     fun setBackground(color: Int) {
         edit { it.copy(bgColor = color) }
     }
+
+    /** Memuat proyek tersimpan: riwayat undo dikosongkan dan penomor id dilanjutkan dari id terbesar. */
+    fun restore(p: Project) {
+        project = p
+        undoStack.clear()
+        redoStack.clear()
+        refreshFlags()
+        selClip = null
+        selOverlay = null
+        selectedAudioId = null
+        timeMs = 0L
+        liveOpen = false
+        var m = 0L
+        p.clips.forEach { m = maxOf(m, it.id) }
+        p.overlays.forEach { m = maxOf(m, it.id) }
+        p.audios.forEach { m = maxOf(m, it.id) }
+        nextId = m + 1
+    }
 }

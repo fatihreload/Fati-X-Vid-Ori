@@ -154,11 +154,11 @@ private fun mainFxFrame(p: Project, idx: Int, t: Long): FxFrame {
 }
 
 @Composable
-fun EditorScreen(settings: ProjectSettings = ProjectSettings(), onClose: (() -> Unit)? = null) {
+fun EditorScreen(session: EditorSession, onClose: (() -> Unit)? = null) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    val st = remember { EditorState(settings) }
+    val st = remember { EditorState(session.settings).also { s -> session.project?.let { s.restore(it) } } }
     val snackbar = remember { SnackbarHostState() }
     val scroll = rememberScrollState()
     val pxPerMs = with(density) { DP_PER_MS.dp.toPx() }
@@ -173,7 +173,12 @@ fun EditorScreen(settings: ProjectSettings = ProjectSettings(), onClose: (() -> 
     var eyedrop by remember { mutableStateOf(false) } // mode pipet warna chroma key di pratinjau
     var textDialog by remember { mutableStateOf<TextDialog?>(null) }
     var showExport by remember { mutableStateOf(false) }
-    var exportRes by remember { mutableIntStateOf(settings.resolution) }
+    var exportRes by remember { mutableIntStateOf(session.settings.resolution) }
+    var projectName by remember { mutableStateOf(session.name) }
+    var savedName by remember { mutableStateOf(session.name) }
+    var savedProject by remember { mutableStateOf(session.project) }
+    var showRename by remember { mutableStateOf(false) }
+    var renameValue by remember { mutableStateOf("") }
     var confirmClose by remember { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(0f) }
@@ -187,6 +192,8 @@ fun EditorScreen(settings: ProjectSettings = ProjectSettings(), onClose: (() -> 
 
     val project = st.project
     val total = project.totalMs
+    val hasContent = project.clips.isNotEmpty() || project.overlays.isNotEmpty() || project.audios.isNotEmpty()
+    val dirty = if (savedProject == null) hasContent else (project != savedProject || projectName != savedName)
 
     // ---------- Fungsi bantu ----------
     fun seekTimeline(t: Long) {
@@ -416,6 +423,7 @@ fun EditorScreen(settings: ProjectSettings = ProjectSettings(), onClose: (() -> 
     val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris ->
         if (uris.isNotEmpty()) {
             scope.launch {
+                uris.forEach { ProjectStore.keepAccess(context, it) }
                 val loaded = uris.mapNotNull { u -> MediaUtils.loadClip(context, u, st.newId()) }
                 if (loaded.isEmpty()) {
                     snackbar.showSnackbar("Video tidak dapat dibaca")
@@ -425,8 +433,9 @@ fun EditorScreen(settings: ProjectSettings = ProjectSettings(), onClose: (() -> 
             }
         }
     }
-    val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+    val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
+            ProjectStore.keepAccess(context, uri)
             scope.launch {
                 val d = MediaUtils.audioDuration(context, uri)
                 if (d <= 0L) {
@@ -440,6 +449,7 @@ fun EditorScreen(settings: ProjectSettings = ProjectSettings(), onClose: (() -> 
     }
     val overlayPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
+            ProjectStore.keepAccess(context, uri)
             scope.launch {
                 val mime = context.contentResolver.getType(uri) ?: ""
                 if (mime.startsWith("video")) {
@@ -470,7 +480,7 @@ fun EditorScreen(settings: ProjectSettings = ProjectSettings(), onClose: (() -> 
     }
 
     fun pickVideo() = videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
-    fun pickAudio() = audioPicker.launch("audio/*")
+    fun pickAudio() = audioPicker.launch(arrayOf("audio/*"))
     fun pickOverlay() {
         if (st.project.clips.isEmpty()) {
             notify("Tambahkan video terlebih dahulu")
@@ -556,9 +566,43 @@ fun EditorScreen(settings: ProjectSettings = ProjectSettings(), onClose: (() -> 
         }
     }
 
-    // Irama otomatis dari sesi sebelumnya tidak dipakai lagi (proyek tidak disimpan antar sesi)
+    fun saveProject(afterSave: (() -> Unit)? = null) {
+        val snap = st.project
+        val name = projectName.trim().ifEmpty { ProjectStore.defaultName() }
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching { ProjectStore.save(context, session.id, name, session.createdAt, snap) }.isSuccess
+            }
+            if (ok) {
+                projectName = name
+                savedName = name
+                savedProject = snap
+                snackbar.showSnackbar("Proyek disimpan")
+                afterSave?.invoke()
+            } else {
+                snackbar.showSnackbar("Gagal menyimpan proyek")
+            }
+        }
+    }
+
+    // Irama dari sesi lama dibersihkan; irama milik proyek tersimpan sudah disalin ke folder proyek
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) { RhythmStore.clear(context) }
+    }
+
+    // Pemberitahuan saat proyek tersimpan dibuka (mis. media yang tidak ditemukan)
+    LaunchedEffect(Unit) {
+        session.notice?.let { snackbar.showSnackbar(it) }
+    }
+
+    // Gambar overlay milik proyek yang dibuka kembali
+    val imageKeys = project.overlays.filter { it.kind == OverlayKind.IMAGE }.mapNotNull { it.imageUri?.toString() }.distinct()
+    LaunchedEffect(imageKeys) {
+        for (k in imageKeys) {
+            if (images[k] == null) {
+                MediaUtils.decodeImage(context, Uri.parse(k), 1024)?.let { images[k] = it }
+            }
+        }
     }
 
     // ---------- Pemutar ----------
@@ -709,7 +753,7 @@ fun EditorScreen(settings: ProjectSettings = ProjectSettings(), onClose: (() -> 
     BackHandler(enabled = onClose != null && !exporting) {
         when {
             fullscreen -> fullscreen = false
-            st.project.clips.isEmpty() -> onClose?.invoke()
+            !dirty -> onClose?.invoke()
             else -> confirmClose = true
         }
     }
@@ -742,11 +786,39 @@ fun EditorScreen(settings: ProjectSettings = ProjectSettings(), onClose: (() -> 
             ) {
                 if (onClose != null) {
                     GlyphButton("\u2190", enabled = !exporting) {
-                        if (st.project.clips.isEmpty()) onClose() else confirmClose = true
+                        if (!dirty) onClose() else confirmClose = true
                     }
                 }
-                Text("Fati-X Vid", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.weight(1f))
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .clickable(enabled = !exporting) {
+                            renameValue = projectName
+                            showRename = true
+                        },
+                ) {
+                    Text(
+                        projectName,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        when {
+                            dirty -> "Belum disimpan  \u00B7  ketuk untuk ganti nama"
+                            savedProject != null -> "Tersimpan"
+                            else -> "Proyek baru"
+                        },
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                TextButton(enabled = !exporting, onClick = { saveProject() }) {
+                    Text("Simpan", fontWeight = if (dirty) FontWeight.Bold else FontWeight.Normal)
+                }
                 Button(
                     enabled = project.clips.isNotEmpty() && !exporting,
                     onClick = { showExport = true },
@@ -1391,15 +1463,45 @@ fun EditorScreen(settings: ProjectSettings = ProjectSettings(), onClose: (() -> 
     if (confirmClose) {
         AlertDialog(
             onDismissRequest = { confirmClose = false },
-            title = { Text("Kembali ke dashboard?") },
-            text = { Text("Proyek ini belum disimpan dan akan hilang jika Anda keluar.") },
+            title = { Text("Simpan perubahan?") },
+            text = { Text("Proyek \"${projectName}\" punya perubahan yang belum disimpan.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmClose = false
-                    onClose?.invoke()
-                }) { Text("Keluar") }
+                    saveProject { onClose?.invoke() }
+                }) { Text("Simpan & keluar") }
             },
-            dismissButton = { TextButton(onClick = { confirmClose = false }) { Text("Lanjut mengedit") } },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { confirmClose = false }) { Text("Batal") }
+                    TextButton(onClick = {
+                        confirmClose = false
+                        onClose?.invoke()
+                    }) { Text("Buang", color = MaterialTheme.colorScheme.error) }
+                }
+            },
+        )
+    }
+
+    if (showRename) {
+        AlertDialog(
+            onDismissRequest = { showRename = false },
+            title = { Text("Nama proyek") },
+            text = {
+                OutlinedTextField(
+                    value = renameValue,
+                    onValueChange = { if (it.length <= 40) renameValue = it },
+                    singleLine = true,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val n = renameValue.trim()
+                    if (n.isNotEmpty()) projectName = n
+                    showRename = false
+                }) { Text("OK") }
+            },
+            dismissButton = { TextButton(onClick = { showRename = false }) { Text("Batal") } },
         )
     }
 

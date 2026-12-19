@@ -21,6 +21,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -56,7 +65,14 @@ fun DashboardScreen(
     onNewProject: () -> Unit,
     onQuickVideo: () -> Unit,
     onPreset: (Ratio) -> Unit,
+    projects: List<ProjectStore.Meta> = emptyList(),
+    onOpen: (ProjectStore.Meta) -> Unit = {},
+    onRename: (ProjectStore.Meta, String) -> Unit = { _, _ -> },
+    onDelete: (ProjectStore.Meta) -> Unit = {},
 ) {
+    var renameTarget by remember { mutableStateOf<ProjectStore.Meta?>(null) }
+    var renameValue by remember { mutableStateOf("") }
+    var deleteTarget by remember { mutableStateOf<ProjectStore.Meta?>(null) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
@@ -189,6 +205,37 @@ fun DashboardScreen(
                 )
             }
 
+            // ----- Proyek saya -----
+            Spacer(Modifier.height(28.dp))
+            Text(
+                if (projects.isEmpty()) "Proyek saya" else "Proyek saya (${projects.size})",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            Spacer(Modifier.height(10.dp))
+            if (projects.isEmpty()) {
+                Text(
+                    "Belum ada proyek tersimpan. Buat proyek baru lalu tekan Simpan di editor.",
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    projects.forEach { m ->
+                        ProjectRow(
+                            m,
+                            onOpen = { onOpen(m) },
+                            onRename = {
+                                renameValue = m.name
+                                renameTarget = m
+                            },
+                            onDelete = { deleteTarget = m },
+                        )
+                    }
+                }
+            }
+
             // ----- Format populer -----
             Spacer(Modifier.height(28.dp))
             Text("Mulai dengan format", fontSize = 16.sp, fontWeight = FontWeight.Bold)
@@ -218,6 +265,89 @@ fun DashboardScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
+        }
+    }
+
+    renameTarget?.let { m ->
+        AlertDialog(
+            onDismissRequest = { renameTarget = null },
+            title = { Text("Ganti nama proyek") },
+            text = {
+                OutlinedTextField(
+                    value = renameValue,
+                    onValueChange = { if (it.length <= 40) renameValue = it },
+                    singleLine = true,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val n = renameValue.trim()
+                    if (n.isNotEmpty()) onRename(m, n)
+                    renameTarget = null
+                }) { Text("OK") }
+            },
+            dismissButton = { TextButton(onClick = { renameTarget = null }) { Text("Batal") } },
+        )
+    }
+
+    deleteTarget?.let { m ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("Hapus proyek?") },
+            text = { Text("\"${m.name}\" akan dihapus dari aplikasi. Video asli di galeri tidak ikut terhapus.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    onDelete(m)
+                    deleteTarget = null
+                }) { Text("Hapus", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("Batal") } },
+        )
+    }
+}
+
+@Composable
+private fun ProjectRow(m: ProjectStore.Meta, onOpen: () -> Unit, onRename: () -> Unit, onDelete: () -> Unit) {
+    val shape = RoundedCornerShape(18.dp)
+    var menu by remember { mutableStateOf(false) }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surface)
+            .border(1.dp, Color.White.copy(alpha = 0.08f), shape)
+            .clickable(onClick = onOpen)
+            .padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RatioGlyph(m.ratio, DashViolet, 44.dp)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(m.name, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                "${m.ratio.label} \u00B7 ${resolutionLabel(m.resolution)} \u00B7 ${m.fps} fps \u00B7 ${fmtTime(m.durationMs)}",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+            Text(
+                ProjectStore.formatDate(m.updatedAt),
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            )
+        }
+        Box {
+            Box(
+                Modifier.size(44.dp).clip(CircleShape).clickable { menu = true },
+                contentAlignment = Alignment.Center,
+            ) { Text("\u22EE", fontSize = 20.sp, fontWeight = FontWeight.Bold) }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(text = { Text("Ganti nama") }, onClick = { menu = false; onRename() })
+                DropdownMenuItem(
+                    text = { Text("Hapus", color = MaterialTheme.colorScheme.error) },
+                    onClick = { menu = false; onDelete() },
+                )
+            }
         }
     }
 }

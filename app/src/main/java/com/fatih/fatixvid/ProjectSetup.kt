@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -50,6 +51,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -113,8 +116,9 @@ fun RatioGlyph(ratio: Ratio, color: Color, boxSize: Dp = 44.dp) {
 fun ProjectSetupScreen(
     initialRatio: Ratio,
     onBack: () -> Unit,
-    onStart: (ProjectSettings) -> Unit,
+    onStart: (String, ProjectSettings) -> Unit,
 ) {
+    var name by remember { mutableStateOf(ProjectStore.defaultName()) }
     var ratio by remember { mutableStateOf(initialRatio) }
     var fps by remember { mutableIntStateOf(30) }
     var res by remember { mutableIntStateOf(1080) }
@@ -152,6 +156,17 @@ fun ProjectSetupScreen(
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 8.dp),
             ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { if (it.length <= 40) name = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Nama proyek") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                )
+                Spacer(Modifier.height(16.dp))
+
                 SetupPreview(ratio, bg, fps, res)
 
                 SetupSection("Rasio", "Bentuk bingkai video") {
@@ -205,7 +220,7 @@ fun ProjectSetupScreen(
                     .padding(horizontal = 20.dp, vertical = 12.dp),
             ) {
                 Button(
-                    onClick = { onStart(ProjectSettings(ratio, fps, res, bg)) },
+                    onClick = { onStart(name.trim().ifEmpty { ProjectStore.defaultName() }, ProjectSettings(ratio, fps, res, bg)) },
                     modifier = Modifier.fillMaxWidth().height(54.dp),
                     shape = RoundedCornerShape(16.dp),
                 ) {
