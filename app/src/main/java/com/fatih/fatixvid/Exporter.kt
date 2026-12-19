@@ -215,9 +215,11 @@ private class TimelineOverlay(
 
 object Exporter {
 
-    /** Efek visual satu klip (rotasi, cermin, filter, penyesuaian). Kecepatan ditambahkan hanya saat ekspor. */
+    /** Efek visual satu klip (chroma key, rotasi, cermin, filter, penyesuaian). Kecepatan ditambahkan hanya saat ekspor. */
     fun clipVisualEffects(c: Clip): List<Effect> {
         val l = mutableListOf<Effect>()
+        // Chroma key lebih dulu, pada warna asli video
+        if (c.chroma.enabled) l += ChromaKeyEffect(c.chroma)
         if (c.rotation != 0 || c.flipH) {
             // setRotationDegrees berputar berlawanan arah jarum jam, jadi dibalik.
             l += ScaleAndRotateTransformation.Builder()

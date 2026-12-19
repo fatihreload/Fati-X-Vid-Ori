@@ -135,6 +135,22 @@ private val TEXT_COLORS = listOf(
     Color(0xFF4CAF50), Color(0xFF2DE2F5), Color(0xFFFF4081),
 )
 
+/** Efek yang berlaku pada video utama di waktu timeline [t]: efek klip, geser/zoom/putar klip, dan efek jalur overlay. */
+private fun mainFxFrame(p: Project, idx: Int, t: Long): FxFrame {
+    val c = p.clips.getOrNull(idx)
+    val frames = ArrayList<FxFrame>()
+    if (c != null) {
+        val local = (t - p.offsetOf(idx)).coerceAtLeast(0L)
+        if (c.fx != ClipFx.NONE) frames += c.fx.frame(local / 1000f)
+        if (c.hasTransform()) frames += c.transformFrame(local)
+    }
+    p.overlays
+        .filter { it.kind == OverlayKind.EFFECT && it.fx != ClipFx.NONE && t >= it.startMs && t < it.startMs + it.durationMs }
+        .sortedBy { it.layer }
+        .forEach { frames += it.fx.frame((t - it.startMs) / 1000f) }
+    return combineFx(frames)
+}
+
 @Composable
 fun EditorScreen() {
     val context = LocalContext.current
@@ -219,45 +235,140 @@ fun EditorScreen() {
         scope.launch { snackbar.showSnackbar(msg) }
     }
 
-    /** Membuka panel Chroma Key; kepala putar dipindah ke dalam overlay agar overlay terlihat di pratinjau. */
+    /** Sasaran chroma key (1): overlay gambar / video yang sedang dipilih. */
+    fun chromaOverlay(): Overlay? = st.project.overlays.firstOrNull {
+        it.id == st.selectedOverlayId && (it.kind == OverlayKind.IMAGE || it.kind == OverlayKind.VIDEO)
+    }
+
+    /** Sasaran chroma key (2): bila tidak ada overlay gambar/video terpilih, klip video utama yang dipilih / sedang tampil. */
+    fun chromaClip(): Clip? {
+        if (chromaOverlay() != null) return null
+        val p = st.project
+        return p.clips.firstOrNull { it.id == st.selectedClipId } ?: p.clips.getOrNull(curIndex)
+    }
+
+    /** Waktu lokal (ms keluaran) kepala putar di dalam klip utama [c], terjepit ke rentang klip. */
+    fun clipLocalMs(c: Clip): Long {
+        val idx = st.project.clips.indexOfFirst { it.id == c.id }
+        return (st.timeMs - st.project.offsetOf(idx)).coerceIn(0L, (c.durationMs - 1L).coerceAtLeast(0L))
+    }
+
+    /** Membuka panel Chroma Key untuk overlay terpilih atau video utama; kepala putar dipindah ke dalam objek agar terlihat di pratinjau. */
     fun openChroma() {
-        val o = st.project.overlays.firstOrNull { it.id == st.selectedOverlayId } ?: return
-        if (st.timeMs < o.startMs || st.timeMs >= o.startMs + o.durationMs) {
-            st.timeMs = o.startMs
-            seekTimeline(o.startMs)
+        val o = chromaOverlay()
+        val c = chromaClip()
+        if (o == null && c == null) {
+            notify("Tambahkan video utama atau pilih overlay gambar/video dulu")
+            return
+        }
+        if (o != null) {
+            if (st.timeMs < o.startMs || st.timeMs >= o.startMs + o.durationMs) {
+                st.timeMs = o.startMs
+                seekTimeline(o.startMs)
+            }
+        } else if (c != null) {
+            val start = st.project.offsetOf(st.project.clips.indexOfFirst { it.id == c.id })
+            if (st.timeMs < start || st.timeMs >= start + c.durationMs) {
+                st.timeMs = start
+                seekTimeline(start)
+            }
         }
         pausePlayback()
         panel = null
         eyedrop = false
         menu = ToolMenu.CHROMA
-        if (o.kind == OverlayKind.VIDEO && !chromaLivePreviewSupported) {
+        if (!chromaLivePreviewSupported && (o == null || o.kind == OverlayKind.VIDEO)) {
             notify("Android di bawah 13: pratinjau chroma key video tampil saat dijeda. Ekspor tetap penuh.")
         }
     }
 
-    /** Chroma key otomatis: cari layar hijau/biru dominan di bingkai overlay pada posisi kepala putar. */
-    fun autoChroma(o: Overlay) {
+    /** Chroma key otomatis: cari layar hijau/biru dominan di bingkai objek terpilih pada posisi kepala putar. */
+    fun autoChroma() {
+        val o = chromaOverlay()
+        val c = chromaClip()
+        if (o == null && c == null) return
         scope.launch {
-            val t = st.timeMs.coerceIn(o.startMs, (o.startMs + o.durationMs - 1L).coerceAtLeast(o.startMs))
-            val frame = MediaUtils.overlayFrame(context, o, images, t)
+            val frame = if (o != null) {
+                val t = st.timeMs.coerceIn(o.startMs, (o.startMs + o.durationMs - 1L).coerceAtLeast(o.startMs))
+                MediaUtils.overlayFrame(context, o, images, t)
+            } else {
+                MediaUtils.clipFrame(context, c!!, clipLocalMs(c))
+            }
             if (frame == null) {
-                snackbar.showSnackbar("Bingkai overlay tidak dapat dibaca")
+                snackbar.showSnackbar(if (o != null) "Bingkai overlay tidak dapat dibaca" else "Bingkai video tidak dapat dibaca")
                 return@launch
             }
             val det = withContext(Dispatchers.Default) { ChromaProcessor.detect(frame) }
             if (det == null) {
                 snackbar.showSnackbar("Layar hijau/biru tidak ditemukan. Coba Hijau, Biru, atau Pipet.")
             } else {
-                st.updateOverlay(o.id) { it.copy(chroma = det.key) }
+                if (o != null) st.updateOverlay(o.id) { it.copy(chroma = det.key) }
+                else st.updateClip(c!!.id) { it.copy(chroma = det.key) }
                 snackbar.showSnackbar(if (det.isGreen) "Layar hijau terdeteksi" else "Layar biru terdeteksi")
             }
         }
     }
 
-    /** Pipet: ambil warna dari bingkai asli overlay di titik yang diketuk pada pratinjau. */
+    /** Pipet untuk video utama: ketukan dibalik lewat efek/zoom, putar, dan cermin klip sampai ke koordinat bingkai video. */
+    fun pickChromaColorMain(tap: Offset, frameW: Float, frameH: Float) {
+        val c = chromaClip() ?: return
+        val p = st.project
+        val idx = p.clips.indexOfFirst { it.id == c.id }
+        val start = p.offsetOf(idx)
+        val t = st.timeMs
+        if (t < start || t >= start + c.durationMs) {
+            notify("Letakkan kepala putar di dalam video")
+            return
+        }
+        val fx = mainFxFrame(p, idx, t)
+        val local = t - start
+        scope.launch {
+            val frame = MediaUtils.clipFrame(context, c, local)
+            if (frame == null) {
+                snackbar.showSnackbar("Bingkai video tidak dapat dibaca")
+                return@launch
+            }
+            // 1) balik geser, putar, dan skala efek (titik putar = tengah bingkai)
+            val dx = tap.x - frameW / 2f - fx.tx * frameW
+            val dy = tap.y - frameH / 2f - fx.ty * frameH
+            val a1 = Math.toRadians(-fx.rot.toDouble())
+            val x1 = ((dx * cos(a1) - dy * sin(a1)) / fx.scale).toFloat()
+            val y1 = ((dx * sin(a1) + dy * cos(a1)) / fx.scale).toFloat()
+            // 2) balik putar klip, lalu cermin
+            val a2 = Math.toRadians(-c.rotation.toDouble())
+            var x2 = (x1 * cos(a2) - y1 * sin(a2)).toFloat()
+            val y2 = (x1 * sin(a2) + y1 * cos(a2)).toFloat()
+            if (c.flipH) x2 = -x2
+            // 3) ukuran gambar video di dalam tampilan pemutar (FIT atau ZOOM)
+            val swap = c.rotation == 90 || c.rotation == 270
+            val vw = if (swap) frameH else frameW
+            val vh = if (swap) frameW else frameH
+            val va = c.width.toFloat() / c.height.coerceAtLeast(1)
+            val dw = if (p.ratio == Ratio.ORIGINAL) minOf(vw, vh * va) else maxOf(vw, vh * va)
+            val dh = dw / va
+            val u = x2 / dw + 0.5f
+            val v = y2 / dh + 0.5f
+            if (u < 0f || u > 1f || v < 0f || v > 1f) {
+                snackbar.showSnackbar("Ketuk di dalam area video")
+                return@launch
+            }
+            val color = withContext(Dispatchers.Default) { ChromaProcessor.sampleColor(frame, u, v) }
+            if (color == null) {
+                snackbar.showSnackbar("Titik itu transparan, coba titik lain")
+            } else {
+                st.updateClip(c.id) { it.copy(chroma = it.chroma.copy(enabled = true, color = color)) }
+                eyedrop = false
+            }
+        }
+    }
+
+    /** Pipet: ambil warna dari bingkai asli objek terpilih (overlay atau video utama) di titik yang diketuk pada pratinjau. */
     fun pickChromaColor(tap: Offset, frameW: Float, frameH: Float) {
-        val o0 = st.project.overlays.firstOrNull { it.id == st.selectedOverlayId } ?: return
-        if (o0.kind != OverlayKind.IMAGE && o0.kind != OverlayKind.VIDEO) return
+        val o0 = chromaOverlay()
+        if (o0 == null) {
+            pickChromaColorMain(tap, frameW, frameH)
+            return
+        }
         val t = st.timeMs
         if (t < o0.startMs || t >= o0.startMs + o0.durationMs) {
             notify("Letakkan kepala putar di dalam overlay")
@@ -728,6 +839,19 @@ fun EditorScreen() {
                                     rotationZ = f.rot
                                 }
                         ) {
+                            // Android < 13: tidak ada shader langsung, jadi saat dijeda tampilkan bingkai yang sudah di-chroma-key
+                            val mainNeedStill = pvClip != null && pvClip.chroma.enabled && !chromaLivePreviewSupported && !isPlaying
+                            var mainStill by remember(pvClip?.id) { mutableStateOf<ImageBitmap?>(null) }
+                            if (mainNeedStill && pvClip != null) {
+                                val tNow = st.timeMs
+                                LaunchedEffect(pvClip.chroma, pvClip.id, pvClip.trimStartMs, pvClip.speed, tNow) {
+                                    delay(60)
+                                    val local = (tNow - project.offsetOf(curIndex)).coerceAtLeast(0L)
+                                    val f = MediaUtils.clipFrame(context, pvClip, local, 540)
+                                    mainStill = f?.let { withContext(Dispatchers.Default) { ChromaProcessor.apply(it, pvClip.chroma) }.asImageBitmap() }
+                                }
+                            }
+                            val hideMain = mainNeedStill && mainStill != null
                             AndroidView(
                                 modifier = Modifier
                                     .align(Alignment.Center)
@@ -738,7 +862,8 @@ fun EditorScreen() {
                                     .graphicsLayer {
                                         rotationZ = pvRot.toFloat()
                                         scaleX = if (pvFlip) -1f else 1f
-                                    },
+                                    }
+                                    .alpha(if (hideMain) 0f else 1f),
                                 factory = { ctx ->
                                     (LayoutInflater.from(ctx).inflate(R.layout.player_texture, null) as PlayerView).apply {
                                         this.player = player
@@ -749,8 +874,27 @@ fun EditorScreen() {
                                     it.resizeMode = if (original) AspectRatioFrameLayout.RESIZE_MODE_FIT
                                     else AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                                     applyPreviewFilter(it, pvClip, fxNow())
+                                    applyChromaPreview(it, pvClip?.chroma ?: ChromaKey())
                                 },
                             )
+                            val mainStillFrame = mainStill
+                            if (hideMain && mainStillFrame != null) {
+                                Image(
+                                    bitmap = mainStillFrame,
+                                    contentDescription = null,
+                                    contentScale = if (original) ContentScale.Fit else ContentScale.Crop,
+                                    modifier = Modifier
+                                        .align(Alignment.Center)
+                                        .requiredSize(
+                                            if (pvSwap) frameH else frameW,
+                                            if (pvSwap) frameW else frameH,
+                                        )
+                                        .graphicsLayer {
+                                            rotationZ = pvRot.toFloat()
+                                            scaleX = if (pvFlip) -1f else 1f
+                                        },
+                                )
+                            }
                         }
                         val vig = pvClip?.vignette ?: 0f
                         if (vig > 0f) {
@@ -850,13 +994,25 @@ fun EditorScreen() {
                 // Menu Sesuaikan: menggantikan timeline + toolbar (tinggi sama) agar pratinjau tidak berubah
                 AdjustPanel(clip = clipTarget, st = st, onClose = { menu = ToolMenu.ROOT; panel = null })
             } else if (!fullscreen && menu == ToolMenu.CHROMA) {
+                val cOv = chromaOverlay()
+                val cClip = chromaClip()
                 ChromaPanel(
-                    overlay = selOv,
-                    st = st,
+                    targetName = when {
+                        cOv != null -> if (cOv.kind == OverlayKind.VIDEO) "Overlay video" else "Overlay gambar"
+                        cClip != null -> "Video utama"
+                        else -> null
+                    },
+                    chroma = cOv?.chroma ?: cClip?.chroma ?: ChromaKey(),
+                    showOldAndroidNote = !chromaLivePreviewSupported && (cOv?.kind == OverlayKind.VIDEO || cClip != null),
                     eyedropper = eyedrop,
-                    onAuto = { selOv?.let { autoChroma(it) } },
+                    onUpdate = { live, change ->
+                        if (cOv != null) st.updateOverlay(cOv.id, live = live) { it.copy(chroma = change(it.chroma)) }
+                        else if (cClip != null) st.updateClip(cClip.id, live = live) { it.copy(chroma = change(it.chroma)) }
+                    },
+                    onEndLive = { st.endLive() },
+                    onAuto = { autoChroma() },
                     onToggleEyedropper = { eyedrop = !eyedrop },
-                    onClose = { eyedrop = false; menu = ToolMenu.OVERLAY },
+                    onClose = { eyedrop = false; menu = ToolMenu.ROOT },
                 )
             } else if (!fullscreen && menu == ToolMenu.FILTER) {
                 FilterPanel(
@@ -1045,6 +1201,7 @@ fun EditorScreen() {
                                     ToolItem("☼", "Sesuaikan") { menu = ToolMenu.ADJUST }
                                     ToolItem("▣", "Overlay") { menu = ToolMenu.OVERLAY }
                                     ToolItem("◐", "Filter") { menu = ToolMenu.FILTER }
+                                    ToolItem("▨", "Chroma Key", project.clips.isNotEmpty()) { openChroma() }
                                     ToolItem("✦", "Effect") { fxStartMode = 1; panel = null; menu = ToolMenu.EFFECT }
                                     ToolItem("▭", "Rasio") { menu = ToolMenu.RATIO }
                                 }
@@ -1106,7 +1263,6 @@ fun EditorScreen() {
                                     }
                                     ToolItem("✥", "Posisi", isImg, panel == ToolPanel.TRANSFORM) { panel = ToolPanel.TRANSFORM }
                                     ToolItem("⤡", "Ukuran", isImg, panel == ToolPanel.IMGSIZE) { panel = ToolPanel.IMGSIZE }
-                                    ToolItem("▨", "Chroma Key", isImg) { openChroma() }
                                     ToolItem("⏱", "Durasi", isImg, panel == ToolPanel.DURATION) { panel = ToolPanel.DURATION }
                                     ToolItem("✦", "Efek", isImg) { fxStartMode = 2; panel = null; menu = ToolMenu.EFFECT }
                                     ToolItem("❐", "Duplikat", isImg) { selOv?.let { st.duplicateOverlay(it.id) } }

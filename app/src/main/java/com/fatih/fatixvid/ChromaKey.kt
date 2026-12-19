@@ -1,12 +1,24 @@
+@file:OptIn(UnstableApi::class)
+
 package com.fatih.fatixvid
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
+import android.opengl.GLES20
 import android.os.Build
 import android.view.View
 import androidx.annotation.RequiresApi
+import androidx.media3.common.VideoFrameProcessingException
+import androidx.media3.common.util.GlProgram
+import androidx.media3.common.util.GlUtil
+import androidx.media3.common.util.Size
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.BaseGlShaderProgram
+import androidx.media3.effect.GlEffect
+import androidx.media3.effect.GlShaderProgram
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
@@ -16,7 +28,7 @@ val CHROMA_GREEN: Int = 0xFF00B140.toInt()
 val CHROMA_BLUE: Int = 0xFF0047BB.toInt()
 
 /**
- * Pengaturan chroma key satu overlay (gambar / video).
+ * Pengaturan chroma key satu objek: video utama (Clip.chroma) atau overlay gambar / video (Overlay.chroma).
  * similarity  : 0..1, seberapa jauh warna dari warna kunci masih dihapus.
  * smoothness  : 0..1, kelembutan tepi antara bagian yang dihapus dan yang dipertahankan.
  * spill       : 0..1, mengurangi pantulan hijau/biru di tepi subjek.
@@ -291,4 +303,100 @@ fun applyChromaPreview(v: View, k: ChromaKey) {
     if (v.tag == k) return
     v.setRenderEffect(buildChromaEffect(k))
     v.tag = k
+}
+
+
+// ---------------------------------------------------------------------------------------------
+// Ekspor video utama: efek GL pada klip. Rumus sama dengan ChromaProcessor / shader AGSL.
+// Hasil dikeluarkan sebagai RGB yang sudah dikalikan alfa dengan alfa 1, sehingga bagian yang
+// dihapus menjadi hitam (video H.264 tidak punya kanal transparan) dan efek sesudahnya aman.
+// ---------------------------------------------------------------------------------------------
+
+private const val CK_VERTEX = """#version 100
+attribute vec4 aFramePosition;
+varying vec2 vUv;
+void main() {
+  gl_Position = aFramePosition;
+  vUv = aFramePosition.xy * 0.5 + 0.5;
+}
+"""
+
+private const val CK_FRAGMENT = """#version 100
+precision highp float;
+uniform sampler2D uTexSampler;
+uniform vec2 uKeyCbCr;
+uniform float uEdge0;
+uniform float uEdge1;
+uniform float uSpill;
+uniform vec3 uDom;
+varying vec2 vUv;
+void main() {
+  vec3 rgb = texture2D(uTexSampler, vUv).rgb;
+  float cb = -0.168736 * rgb.r - 0.331264 * rgb.g + 0.5 * rgb.b;
+  float cr = 0.5 * rgb.r - 0.418688 * rgb.g - 0.081312 * rgb.b;
+  float d = distance(vec2(cb, cr), uKeyCbCr);
+  float a = smoothstep(uEdge0, uEdge1, d);
+  float dom = dot(rgb, uDom);
+  float oth = (rgb.r + rgb.g + rgb.b - dom) * 0.5;
+  float nd = mix(dom, min(dom, oth), uSpill);
+  rgb = rgb * (1.0 - uDom) + uDom * nd;
+  gl_FragColor = vec4(rgb * a, 1.0);
+}
+"""
+
+/** Chroma key untuk video utama saat ekspor. Dipasang paling awal pada efek klip. */
+class ChromaKeyEffect(private val key: ChromaKey) : GlEffect {
+    override fun toGlShaderProgram(context: Context, useHdr: Boolean): GlShaderProgram =
+        ChromaKeyProgram(useHdr, key)
+}
+
+private class ChromaKeyProgram(useHdr: Boolean, key: ChromaKey) : BaseGlShaderProgram(useHdr, 1) {
+    private val p = KeyParams(key)
+    private val program: GlProgram = try {
+        GlProgram(CK_VERTEX, CK_FRAGMENT)
+    } catch (e: Exception) {
+        throw VideoFrameProcessingException(e)
+    }
+
+    init {
+        program.setBufferAttribute(
+            "aFramePosition",
+            GlUtil.getNormalizedCoordinateBounds(),
+            GlUtil.HOMOGENEOUS_COORDINATE_VECTOR_SIZE,
+        )
+    }
+
+    override fun configure(inputWidth: Int, inputHeight: Int): Size = Size(inputWidth, inputHeight)
+
+    override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
+        try {
+            program.use()
+            program.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
+            program.setFloatsUniform("uKeyCbCr", floatArrayOf(p.kcb, p.kcr))
+            program.setFloatUniform("uEdge0", p.e0)
+            program.setFloatUniform("uEdge1", p.e1)
+            program.setFloatUniform("uSpill", if (p.dom >= 0) p.spill else 0f)
+            program.setFloatsUniform(
+                "uDom",
+                floatArrayOf(
+                    if (p.dom == 0) 1f else 0f,
+                    if (p.dom == 1) 1f else 0f,
+                    if (p.dom == 2) 1f else 0f,
+                ),
+            )
+            program.bindAttributesAndUniforms()
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        } catch (e: Exception) {
+            throw VideoFrameProcessingException(e)
+        }
+    }
+
+    override fun release() {
+        super.release()
+        try {
+            program.delete()
+        } catch (e: Exception) {
+            throw VideoFrameProcessingException(e)
+        }
+    }
 }

@@ -149,6 +149,26 @@ object MediaUtils {
         }
     }
 
+    /**
+     * Bingkai asli (belum di-chroma-key) dari klip video utama pada waktu lokal [localMs] (ms keluaran, sejak awal klip).
+     * Dipakai pipet warna, deteksi otomatis, dan pratinjau chroma key video utama pada Android < 13.
+     */
+    suspend fun clipFrame(context: Context, c: Clip, localMs: Long, maxW: Int = 480): Bitmap? = withContext(Dispatchers.IO) {
+        val r = MediaMetadataRetriever()
+        try {
+            r.setDataSource(context, c.uri)
+            val src = (c.trimStartMs + (localMs * c.speed).toLong())
+                .coerceIn(c.trimStartMs, (c.trimEndMs - 1L).coerceAtLeast(c.trimStartMs))
+            val th = (maxW * c.height.toFloat() / c.width.coerceAtLeast(1)).toInt().coerceAtLeast(16)
+            r.getScaledFrameAtTime(src * 1000L, MediaMetadataRetriever.OPTION_CLOSEST, maxW, th)
+                ?: r.getFrameAtTime(src * 1000L, MediaMetadataRetriever.OPTION_CLOSEST)
+        } catch (e: Exception) {
+            null
+        } finally {
+            r.release()
+        }
+    }
+
     suspend fun decodeImage(context: Context, uri: Uri, maxDim: Int): Bitmap? = withContext(Dispatchers.IO) {
         try {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }

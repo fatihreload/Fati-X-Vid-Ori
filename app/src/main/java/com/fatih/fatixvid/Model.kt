@@ -47,6 +47,7 @@ data class Clip(
     val zoom: Float = 1f,
     val tilt: Float = 0f,
     val keyframes: List<Keyframe> = emptyList(),
+    val chroma: ChromaKey = ChromaKey(), // chroma key (layar hijau/biru) untuk video utama
 ) {
     val durationMs: Long get() = ((trimEndMs - trimStartMs) / speed).toLong().coerceAtLeast(1L)
     val displayAspect: Float
@@ -82,7 +83,7 @@ data class Overlay(
     val fxAll: Boolean = false,   // hanya kind = EFFECT: efek layer juga berlaku ke semua teks & overlay
     val keyframes: List<Keyframe> = emptyList(), // animasi posisi/ukuran/putar
     val layer: Int = 0,           // jalur (lane) overlay di timeline; makin besar = makin di atas saat dirender
-    val chroma: ChromaKey = ChromaKey(), // chroma key (layar hijau/biru) untuk overlay gambar/video
+    val chroma: ChromaKey = ChromaKey(), // chroma key (layar hijau/biru) untuk overlay gambar/video (video utama: Clip.chroma)
 )
 
 /**

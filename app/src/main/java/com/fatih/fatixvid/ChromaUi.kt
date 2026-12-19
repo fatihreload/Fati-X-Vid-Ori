@@ -36,19 +36,24 @@ import kotlin.math.roundToInt
 private val CHROMA_PANEL_BG = Color(0xFF262626)
 
 /**
- * Panel Chroma Key untuk overlay gambar / video. Menggantikan timeline selama dibuka (tinggi sama dengan
- * panel Sesuaikan) supaya pratinjau tidak berubah ukuran.
+ * Panel Chroma Key untuk video utama dan overlay gambar / video. Menggantikan timeline selama dibuka
+ * (tinggi sama dengan panel Sesuaikan) supaya pratinjau tidak berubah ukuran.
+ *
+ * Sasaran: overlay gambar/video yang sedang dipilih; bila tidak ada, klip video utama.
  *
  * Cara memilih warna latar:
- *  - Otomatis : mendeteksi layar hijau / biru dominan dari bingkai overlay di posisi kepala putar.
+ *  - Otomatis : mendeteksi layar hijau / biru dominan dari bingkai di posisi kepala putar.
  *  - Hijau / Biru : warna layar standar studio.
  *  - Pipet : ketuk warna latar langsung di pratinjau.
  */
 @Composable
 fun ChromaPanel(
-    overlay: Overlay?,
-    st: EditorState,
+    targetName: String?,
+    chroma: ChromaKey,
+    showOldAndroidNote: Boolean,
     eyedropper: Boolean,
+    onUpdate: (live: Boolean, change: (ChromaKey) -> ChromaKey) -> Unit,
+    onEndLive: () -> Unit,
     onAuto: () -> Unit,
     onToggleEyedropper: () -> Unit,
     onClose: () -> Unit,
@@ -66,13 +71,18 @@ fun ChromaPanel(
                 .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("Chroma Key", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.weight(1f))
-            if (overlay != null && (overlay.kind == OverlayKind.IMAGE || overlay.kind == OverlayKind.VIDEO)) {
+            Text(
+                if (targetName != null) "Chroma Key · $targetName" else "Chroma Key",
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 15.sp,
+                modifier = Modifier.weight(1f),
+            )
+            if (targetName != null) {
                 Text("Aktif", fontSize = 13.sp, color = Color(0xFFB8B8C0))
                 Spacer(Modifier.width(8.dp))
                 Switch(
-                    checked = overlay.chroma.enabled,
-                    onCheckedChange = { on -> st.updateOverlay(overlay.id) { it.copy(chroma = it.chroma.copy(enabled = on)) } },
+                    checked = chroma.enabled,
+                    onCheckedChange = { on -> onUpdate(false) { it.copy(enabled = on) } },
                 )
                 Spacer(Modifier.width(8.dp))
             }
@@ -85,10 +95,9 @@ fun ChromaPanel(
             ) { Text("✓", fontSize = 20.sp, color = Color.White) }
         }
 
-        if (overlay == null || (overlay.kind != OverlayKind.IMAGE && overlay.kind != OverlayKind.VIDEO)) {
+        if (targetName == null) {
             Text(
-                "Pilih overlay gambar atau video di lini masa. Letakkan video layar hijau/biru sebagai overlay " +
-                    "(Overlay › Tambah overlay) di atas video latar.",
+                "Tambahkan video utama, atau pilih overlay gambar/video di lini masa, lalu buka Chroma Key.",
                 fontSize = 12.sp,
                 color = Color(0xFF9A9AA4),
                 modifier = Modifier.padding(16.dp),
@@ -96,13 +105,7 @@ fun ChromaPanel(
             return@Column
         }
 
-        val k = overlay.chroma
-        fun setKey(f: (ChromaKey) -> ChromaKey) {
-            st.updateOverlay(overlay.id) { it.copy(chroma = f(it.chroma)) }
-        }
-        fun live(f: (ChromaKey) -> ChromaKey) {
-            st.updateOverlay(overlay.id, live = true) { it.copy(chroma = f(it.chroma)) }
-        }
+        val k = chroma
 
         Column(
             Modifier
@@ -118,12 +121,12 @@ fun ChromaPanel(
                 FilterChip(selected = false, onClick = onAuto, label = { Text("✨ Otomatis") })
                 FilterChip(
                     selected = k.enabled && k.color == CHROMA_GREEN,
-                    onClick = { setKey { it.copy(enabled = true, color = CHROMA_GREEN) } },
+                    onClick = { onUpdate(false) { it.copy(enabled = true, color = CHROMA_GREEN) } },
                     label = { Text("🟩 Hijau") },
                 )
                 FilterChip(
                     selected = k.enabled && k.color == CHROMA_BLUE,
-                    onClick = { setKey { it.copy(enabled = true, color = CHROMA_BLUE) } },
+                    onClick = { onUpdate(false) { it.copy(enabled = true, color = CHROMA_BLUE) } },
                     label = { Text("🟦 Biru") },
                 )
                 FilterChip(selected = eyedropper, onClick = onToggleEyedropper, label = { Text("💧 Pipet") })
@@ -146,11 +149,11 @@ fun ChromaPanel(
                 )
             }
 
-            ChromaSlider("Kemiripan", k.similarity, { v -> live { it.copy(enabled = true, similarity = v) } }, { st.endLive() })
-            ChromaSlider("Tepi halus", k.smoothness, { v -> live { it.copy(enabled = true, smoothness = v) } }, { st.endLive() })
-            ChromaSlider("Kurangi pantulan", k.spill, { v -> live { it.copy(enabled = true, spill = v) } }, { st.endLive() })
+            ChromaSlider("Kemiripan", k.similarity, { v -> onUpdate(true) { it.copy(enabled = true, similarity = v) } }, onEndLive)
+            ChromaSlider("Tepi halus", k.smoothness, { v -> onUpdate(true) { it.copy(enabled = true, smoothness = v) } }, onEndLive)
+            ChromaSlider("Kurangi pantulan", k.spill, { v -> onUpdate(true) { it.copy(enabled = true, spill = v) } }, onEndLive)
 
-            if (overlay.kind == OverlayKind.VIDEO && !chromaLivePreviewSupported) {
+            if (showOldAndroidNote) {
                 Text(
                     "Android di bawah 13: pratinjau video tampil dengan chroma key saat dijeda. Hasil ekspor selalu menerapkan chroma key penuh.",
                     fontSize = 11.sp,
