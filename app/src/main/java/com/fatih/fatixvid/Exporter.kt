@@ -216,7 +216,7 @@ private class TimelineOverlay(
 object Exporter {
 
     /** Efek visual satu klip (chroma key, rotasi, cermin, filter, penyesuaian). Kecepatan ditambahkan hanya saat ekspor. */
-    fun clipVisualEffects(c: Clip): List<Effect> {
+    fun clipVisualEffects(c: Clip, outOffsetMs: Long = 0L): List<Effect> {
         val l = mutableListOf<Effect>()
         // Chroma key lebih dulu, pada warna asli video
         if (c.chroma.enabled) l += ChromaKeyEffect(c.chroma)
@@ -237,7 +237,7 @@ object Exporter {
         if (c.needsLut()) l += SingleColorLut.createFromCube(buildLutCube(c))
         // Pertajam / kejernihan / vinyet lewat shader khusus
         if (c.needsSpatial()) l += SpatialAdjustEffect(c.sharpen, c.clarity, c.vignette)
-        if (c.fx != ClipFx.NONE || c.hasTransform()) l += ClipFxEffect(c.fx, c)
+        if (c.fx != ClipFx.NONE || c.hasTransform()) l += ClipFxEffect(c.fx, c, outOffsetMs)
         return l
     }
 
@@ -259,31 +259,34 @@ object Exporter {
             val total = p.totalMs
             val allMuted = p.clips.all { it.volume == 0f }
 
-            val items = p.clips.map { c ->
-                val mediaItem = MediaItem.Builder()
-                    .setUri(c.uri)
-                    .setClippingConfiguration(
-                        MediaItem.ClippingConfiguration.Builder()
-                            .setStartPositionMs(c.trimStartMs)
-                            .setEndPositionMs(c.trimEndMs)
-                            .build()
-                    )
-                    .build()
-                val videoEffects = mutableListOf<Effect>()
-                val audio = mutableListOf<AudioProcessor>()
-                if (c.speed != 1f) {
-                    videoEffects += SpeedChangeEffect(c.speed)
-                    audio += SonicAudioProcessor().apply {
-                        setSpeed(c.speed)
-                        setPitch(1f)
+            // Klip dengan kurva kecepatan dipecah menjadi potongan berkecepatan tetap (tanpa kurva = satu potongan)
+            val items = p.clips.flatMap { c ->
+                c.speedSegments().map { seg ->
+                    val mediaItem = MediaItem.Builder()
+                        .setUri(c.uri)
+                        .setClippingConfiguration(
+                            MediaItem.ClippingConfiguration.Builder()
+                                .setStartPositionMs(seg.srcStartMs)
+                                .setEndPositionMs(seg.srcEndMs)
+                                .build()
+                        )
+                        .build()
+                    val videoEffects = mutableListOf<Effect>()
+                    val audio = mutableListOf<AudioProcessor>()
+                    if (kotlin.math.abs(seg.speed - 1f) > 0.001f) {
+                        videoEffects += SpeedChangeEffect(seg.speed)
+                        audio += SonicAudioProcessor().apply {
+                            setSpeed(seg.speed)
+                            setPitch(1f)
+                        }
                     }
+                    if (!allMuted && c.volume != 1f) audio += volumeProcessor(c.volume)
+                    videoEffects += clipVisualEffects(c, seg.outStartMs)
+                    EditedMediaItem.Builder(mediaItem)
+                        .setRemoveAudio(allMuted)
+                        .setEffects(Effects(audio, videoEffects))
+                        .build()
                 }
-                if (!allMuted && c.volume != 1f) audio += volumeProcessor(c.volume)
-                videoEffects += clipVisualEffects(c)
-                EditedMediaItem.Builder(mediaItem)
-                    .setRemoveAudio(allMuted)
-                    .setEffects(Effects(audio, videoEffects))
-                    .build()
             }
 
             val sequences = mutableListOf(EditedMediaItemSequence(items))

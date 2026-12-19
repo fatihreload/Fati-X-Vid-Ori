@@ -157,7 +157,7 @@ object MediaUtils {
         val r = MediaMetadataRetriever()
         try {
             r.setDataSource(context, c.uri)
-            val src = (c.trimStartMs + (localMs * c.speed).toLong())
+            val src = (c.trimStartMs + c.outToSrc(localMs))
                 .coerceIn(c.trimStartMs, (c.trimEndMs - 1L).coerceAtLeast(c.trimStartMs))
             val th = (maxW * c.height.toFloat() / c.width.coerceAtLeast(1)).toInt().coerceAtLeast(16)
             r.getScaledFrameAtTime(src * 1000L, MediaMetadataRetriever.OPTION_CLOSEST, maxW, th)

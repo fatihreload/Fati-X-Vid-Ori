@@ -336,7 +336,7 @@ private fun ClipBlock(c: Clip, selected: Boolean, thumbs: List<ImageBitmap>?, st
                     val tiles = ceil(widthDp.value / TILE_DP).toInt().coerceAtLeast(1)
                     for (i in 0 until tiles) {
                         val outMs = (i + 0.5f) * TILE_DP / DP_PER_MS
-                        val srcMs = c.trimStartMs + outMs * c.speed
+                        val srcMs = c.trimStartMs + c.outToSrc(outMs.toLong()).toFloat()
                         val idx = (srcMs / c.sourceMs.coerceAtLeast(1L) * thumbs.size).toInt()
                             .coerceIn(0, thumbs.lastIndex)
                         Image(
@@ -356,9 +356,9 @@ private fun ClipBlock(c: Clip, selected: Boolean, thumbs: List<ImageBitmap>?, st
                     )
                 }
             }
-            if (c.speed != 1f || c.volume == 0f) {
+            if (c.speed != 1f || c.hasCurve || c.volume == 0f) {
                 Text(
-                    (if (c.speed != 1f) "${fmtSpeed(c.speed)} " else "") + (if (c.volume == 0f) "🔇" else ""),
+                    (if (c.hasCurve) "Kurva " else if (c.speed != 1f) "${fmtSpeed(c.speed)} " else "") + (if (c.volume == 0f) "🔇" else ""),
                     fontSize = 10.sp,
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -377,11 +377,11 @@ private fun ClipBlock(c: Clip, selected: Boolean, thumbs: List<ImageBitmap>?, st
             TrimHandle(
                 align = Alignment.CenterStart,
                 onDrag = { dx ->
-                    val dMs = dx / pxPerMs * cur.speed
+                    val dMs = dx / pxPerMs * cur.speedAtSrc(0L)
                     st.updateClip(cur.id, live = true) {
-                        val minSrc = (300 * it.speed).toLong()
+                        val minSrc = (300 * it.speedAtSrc(0L)).toLong()
                         val nt = (it.trimStartMs + dMs).toLong().coerceIn(0L, it.trimEndMs - minSrc)
-                        val dOut = ((nt - it.trimStartMs) / it.speed).toLong()
+                        val dOut = it.srcToOut(nt - it.trimStartMs)
                         it.copy(trimStartMs = nt, keyframes = it.keyframes.map { k -> k.copy(t = k.t - dOut) })
                     }
                 },
@@ -390,9 +390,9 @@ private fun ClipBlock(c: Clip, selected: Boolean, thumbs: List<ImageBitmap>?, st
             TrimHandle(
                 align = Alignment.CenterEnd,
                 onDrag = { dx ->
-                    val dMs = dx / pxPerMs * cur.speed
+                    val dMs = dx / pxPerMs * cur.speedAtSrc((cur.trimEndMs - cur.trimStartMs - 1L).coerceAtLeast(0L))
                     st.updateClip(cur.id, live = true) {
-                        val minSrc = (300 * it.speed).toLong()
+                        val minSrc = (300 * it.speedAtSrc(0L)).toLong()
                         it.copy(trimEndMs = (it.trimEndMs + dMs).toLong().coerceIn(it.trimStartMs + minSrc, it.sourceMs))
                     }
                 },

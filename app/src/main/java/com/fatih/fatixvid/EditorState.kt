@@ -220,8 +220,9 @@ class EditorState {
         if (p.clips.isEmpty()) return false
         val (idx, local) = p.locate(timeMs)
         val c = p.clips[idx]
-        val cut = c.trimStartMs + (local * c.speed).toLong()
-        val minSrc = (300 * c.speed).toLong()
+        val cutOff = c.outToSrc(local)
+        val cut = c.trimStartMs + cutOff
+        val minSrc = (300 * c.speedAtSrc(cutOff)).toLong()
         if (cut - c.trimStartMs < minSrc || c.trimEndMs - cut < minSrc) return false
         val a = c.copy(trimEndMs = cut)
         val b = c.copy(id = newId(), trimStartMs = cut, keyframes = c.keyframes.map { it.copy(t = it.t - a.durationMs) })

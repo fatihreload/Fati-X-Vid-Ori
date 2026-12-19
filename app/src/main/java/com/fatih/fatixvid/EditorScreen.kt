@@ -118,11 +118,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-enum class ToolMenu { ROOT, EDIT, AUDIO, TEXT, OVERLAY, ADJUST, FILTER, RATIO, EFFECT, FXLAYER, CHROMA }
+enum class ToolMenu { ROOT, EDIT, AUDIO, TEXT, OVERLAY, ADJUST, FILTER, RATIO, EFFECT, FXLAYER, CHROMA, CURVE }
 enum class ToolPanel { SPEED, VOLUME, MUSICVOL, TEXTSTYLE, IMGSIZE, DURATION, TRANSFORM, CLIPPOS, RHYTHM }
 
 // Tinggi slot panel dibuat tetap supaya pratinjau tidak mengecil/menutup saat panel dibuka-tutup.
@@ -192,13 +193,15 @@ fun EditorScreen() {
         val (idx, local) = p.locate(t)
         val c = p.clips[idx]
         val maxPos = (c.trimEndMs - c.trimStartMs - 1).coerceAtLeast(0L)
-        player.seekTo(idx, (local * c.speed).toLong().coerceIn(0L, maxPos))
+        player.seekTo(idx, c.outToSrc(local).coerceIn(0L, maxPos))
         curIndex = idx
     }
 
     fun applyClip(idx: Int) {
         val c = st.project.clips.getOrNull(idx) ?: return
-        player.playbackParameters = PlaybackParameters(c.speed)
+        player.playbackParameters = PlaybackParameters(
+            c.speedAtSrc(if (player.currentMediaItemIndex == idx) player.currentPosition.coerceAtLeast(0L) else 0L)
+        )
         player.volume = c.volume.coerceIn(0f, 1f)
     }
 
@@ -606,7 +609,7 @@ fun EditorScreen() {
         val (idx, local) = st.project.locate(st.timeMs)
         val c = clips[idx]
         val maxPos = (c.trimEndMs - c.trimStartMs - 1).coerceAtLeast(0L)
-        player.setMediaItems(items, idx, (local * c.speed).toLong().coerceIn(0L, maxPos))
+        player.setMediaItems(items, idx, c.outToSrc(local).coerceIn(0L, maxPos))
         player.prepare()
         curIndex = idx
         applyClip(idx)
@@ -636,8 +639,14 @@ fun EditorScreen() {
             val c = p.clips.getOrNull(idx)
             if (c != null) {
                 curIndex = idx
-                st.timeMs = (p.offsetOf(idx) + player.currentPosition / c.speed).toLong()
+                st.timeMs = (p.offsetOf(idx) + c.srcToOut(player.currentPosition.coerceAtLeast(0L)))
                     .coerceIn(0L, p.totalMs)
+                if (c.hasCurve) {
+                    // kecepatan berubah mengikuti kurva selama memutar
+                    val want = c.speedAtSrc(player.currentPosition.coerceAtLeast(0L))
+                    val have = player.playbackParameters.speed
+                    if (abs(want / have - 1f) > 0.03f) player.playbackParameters = PlaybackParameters(want)
+                }
                 val target = (st.timeMs * pxPerMs).roundToInt()
                 expectedScroll = target
                 scroll.scrollTo(target)
@@ -844,7 +853,7 @@ fun EditorScreen() {
                             var mainStill by remember(pvClip?.id) { mutableStateOf<ImageBitmap?>(null) }
                             if (mainNeedStill && pvClip != null) {
                                 val tNow = st.timeMs
-                                LaunchedEffect(pvClip.chroma, pvClip.id, pvClip.trimStartMs, pvClip.speed, tNow) {
+                                LaunchedEffect(pvClip.chroma, pvClip.id, pvClip.trimStartMs, pvClip.speed, pvClip.speedCurve, tNow) {
                                     delay(60)
                                     val local = (tNow - project.offsetOf(curIndex)).coerceAtLeast(0L)
                                     val f = MediaUtils.clipFrame(context, pvClip, local, 540)
@@ -1014,6 +1023,8 @@ fun EditorScreen() {
                     onToggleEyedropper = { eyedrop = !eyedrop },
                     onClose = { eyedrop = false; menu = ToolMenu.ROOT },
                 )
+            } else if (!fullscreen && menu == ToolMenu.CURVE) {
+                CurvePanel(clip = clipTarget, st = st, onClose = { menu = ToolMenu.EDIT })
             } else if (!fullscreen && menu == ToolMenu.FILTER) {
                 FilterPanel(
                     clip = clipTarget,
@@ -1103,8 +1114,8 @@ fun EditorScreen() {
                                             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 listOf(0.25f, 0.5f, 0.75f, 1f, 1.5f, 2f, 3f, 4f).forEach { s ->
                                                     FilterChip(
-                                                        selected = clipTarget.speed == s,
-                                                        onClick = { st.updateClip(clipTarget.id) { it.copy(speed = s) } },
+                                                        selected = !clipTarget.hasCurve && clipTarget.speed == s,
+                                                        onClick = { st.updateClip(clipTarget.id) { it.copy(speed = s, speedCurve = emptyList()) } },
                                                         label = { Text(fmtSpeed(s)) },
                                                     )
                                                 }
@@ -1214,6 +1225,7 @@ fun EditorScreen() {
                                     }
                                     ToolItem("✕", "Hapus", has) { clipTarget?.let { st.deleteClip(it.id) } }
                                     ToolItem("⏩", "Kecepatan", has, panel == ToolPanel.SPEED) { panel = ToolPanel.SPEED }
+                                    ToolItem("∿", "Kurva", has) { pausePlayback(); panel = null; menu = ToolMenu.CURVE }
                                     ToolItem("🔊", "Volume", has, panel == ToolPanel.VOLUME) { panel = ToolPanel.VOLUME }
                                     ToolItem("⟳", "Putar", has) { clipTarget?.let { c -> st.updateClip(c.id) { it.copy(rotation = (it.rotation + 90) % 360) } } }
                                     ToolItem("✥", "Posisi", has, panel == ToolPanel.CLIPPOS) { panel = ToolPanel.CLIPPOS }

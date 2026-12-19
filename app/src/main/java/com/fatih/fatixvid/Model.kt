@@ -48,8 +48,34 @@ data class Clip(
     val tilt: Float = 0f,
     val keyframes: List<Keyframe> = emptyList(),
     val chroma: ChromaKey = ChromaKey(), // chroma key (layar hijau/biru) untuk video utama
+    val speedCurve: List<SpeedPoint> = emptyList(), // kurva kecepatan; kosong = kecepatan tetap [speed]
 ) {
-    val durationMs: Long get() = ((trimEndMs - trimStartMs) / speed).toLong().coerceAtLeast(1L)
+    private val speedTable: SpeedTable? by lazy {
+        if (speedCurve.isEmpty()) null else SpeedTable(trimStartMs, trimEndMs, speedCurve)
+    }
+
+    val hasCurve: Boolean get() = speedCurve.isNotEmpty()
+
+    val durationMs: Long
+        get() = speedTable?.let { it.totalOut.toLong().coerceAtLeast(1L) }
+            ?: ((trimEndMs - trimStartMs) / speed).toLong().coerceAtLeast(1L)
+
+    /** Waktu keluaran [outMs] (sejak awal klip) -> posisi di dalam bagian sumber yang dipakai (ms sejak trimStartMs). */
+    fun outToSrc(outMs: Long): Long =
+        speedTable?.outToSrcOff(outMs.toDouble())?.toLong() ?: (outMs * speed).toLong()
+
+    /** Kebalikan [outToSrc]: posisi sumber (ms sejak trimStartMs) -> waktu keluaran sejak awal klip. */
+    fun srcToOut(srcOffMs: Long): Long =
+        speedTable?.srcOffToOut(srcOffMs.toDouble())?.toLong() ?: (srcOffMs / speed).toLong()
+
+    /** Kecepatan di posisi sumber [srcOffMs] (ms sejak trimStartMs). */
+    fun speedAtSrc(srcOffMs: Long): Float =
+        speedTable?.speedAtSrc(trimStartMs + srcOffMs.toDouble()) ?: speed
+
+    /** Potongan berkecepatan tetap untuk ekspor; tanpa kurva = satu potongan dengan [speed]. */
+    fun speedSegments(): List<SpeedSegment> =
+        speedTable?.segments(trimEndMs) ?: listOf(SpeedSegment(trimStartMs, trimEndMs, 0L, speed))
+
     val displayAspect: Float
         get() = if (rotation % 180 == 0) width.toFloat() / height else height.toFloat() / width
 }
